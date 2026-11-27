@@ -26,7 +26,9 @@ run).
 
 ## Unreleased
 
-### Audio box 0.2.1 — follows the player's clock
+## 2026-11-27
+
+### Audio box 0.2.1 — follows the player's clock — `0e0cd5a`
 - **Changed:** with the ESP32 player (`PLAYER = "uart"`) the box's
   position no longer runs only on its own clock: each STATUS (every
   500 ms) corrects a quarter of the difference from the player's
@@ -48,7 +50,7 @@ run).
   to follow still stopping. Breaking the follow, the slew or the
   midpoint each fails a test.
 
-### Audio player 0.2.0 — ESP32-S3, runs without an SD card, self-test
+### Audio player 0.2.0 — ESP32-S3, runs without an SD card, self-test — `0e0cd5a`
 - **Added:** `audio_box/player/player_config_s3.py`, pins for an ESP32-S3
   DevKitC-1 (I2S 4/5/6, XSMT 7, SD on SPI2 12/11/13/10, UART1 17/18),
   clear of the S3's strapping, USB, flash, octal PSRAM and LED pins.
