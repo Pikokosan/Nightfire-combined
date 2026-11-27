@@ -153,7 +153,7 @@ class WavTests(PlayerTest):
 
 class CommandTests(PlayerTest):
     def test_ping_list_load(self):
-        self.assertEqual(self.ask("PING"), "PONG audio-player 0.1.0")
+        self.assertEqual(self.ask("PING"), "PONG audio-player " + pm.APP_VERSION)
         self.assertEqual(self.ask("LIST"), "TRACKS 7,8,9,10,11")
         self.assertEqual(self.ask("LOAD 7"), "OK LOAD 7 3000")
         self.assertEqual(self.ask("LOAD 8"), "OK LOAD 8 1000")
@@ -169,10 +169,10 @@ class CommandTests(PlayerTest):
             self.assertEqual(out, [] if not line else ["ERR ?"], line)
         # A line split across reads, and two in one read.
         self.assertEqual(self.proto.feed(b"PI"), [])
-        self.assertEqual(self.proto.feed(b"NG\nSTATUS\n"), ["PONG audio-player 0.1.0", "STATUS 0 0 0 0"])
+        self.assertEqual(self.proto.feed(b"NG\nSTATUS\n"), ["PONG audio-player " + pm.APP_VERSION, "STATUS 0 0 0 0"])
         # 300 bytes without a newline can't be a command: dropped.
         self.assertEqual(self.proto.feed(b"x" * 300), [])
-        self.assertEqual(self.proto.feed(b"\nPING\n"), ["PONG audio-player 0.1.0"])
+        self.assertEqual(self.proto.feed(b"\nPING\n"), ["PONG audio-player " + pm.APP_VERSION])
 
     def test_play_refusals(self):
         self.assertEqual(self.ask("PLAY 7 3000"), "ERR PLAY 7 range")
@@ -263,6 +263,57 @@ class PlaybackTests(PlayerTest):
         self.ask("PLAY 8 0")
         self.run_ms(1300)
         self.assertEqual(self.player.status()[1:3], (1000, pm.STATE_ENDED))
+
+
+class BoardTests(unittest.TestCase):
+    """The parts of Board that run without hardware, and the pin configs."""
+
+    def test_no_sd_card_means_no_tracks(self):
+        board = pm.Board(cfg=object())
+        board.sd_error = "OSError(116)"
+        self.assertEqual(board.tracks(), [])
+        player = pm.AudioPlayer(board.open_track, lambda rate: None, clock=lambda: 0, diff=lambda a, b: a - b)
+        proto = pm.LineProtocol(player, board.tracks)
+        self.assertEqual(proto.feed(b"LIST\nLOAD 7\nPLAY 7 0\nSTATUS\n"),
+                         ["TRACKS ", "ERR LOAD 7 nofile", "ERR PLAY 7 nofile", "STATUS 0 0 0 0"])
+
+    def test_tone_is_whole_cycles(self):
+        for rate in (48000, 44100):
+            chunk = pm.tone_chunk(rate)
+            samples = len(chunk) // 4
+            self.assertEqual(samples % (rate // 1000), 0)
+            left = [int.from_bytes(chunk[4 * i:4 * i + 2], "little", signed=True) for i in range(samples)]
+            right = [int.from_bytes(chunk[4 * i + 2:4 * i + 4], "little", signed=True) for i in range(samples)]
+            self.assertEqual(left, right)
+            self.assertEqual(left[0], 0)
+            self.assertAlmostEqual(max(left), 32767 // 4, delta=200)
+
+    def load_config(self, name):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(name, ROOT / "audio_box" / "player" / (name + ".py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def pins(self, cfg):
+        names = [n for n in dir(cfg) if n.endswith("_PIN")]
+        return {n: getattr(cfg, n) for n in names if getattr(cfg, n) is not None}
+
+    def test_configs_use_each_pin_once(self):
+        for name in ("player_config", "player_config_s3"):
+            pins = self.pins(self.load_config(name))
+            self.assertEqual(len(set(pins.values())), len(pins), name)
+            self.assertEqual(len(pins), 10, name)
+
+    def test_s3_pins_avoid_reserved_ones(self):
+        cfg = self.load_config("player_config_s3")
+        self.assertEqual(cfg.BOARD, "esp32s3")
+        # strapping, USB, UART0 (REPL), flash, octal PSRAM, RGB LED
+        reserved = {0, 3, 45, 46, 19, 20, 43, 44} | set(range(26, 38)) | {38, 48}
+        for n, pin in self.pins(cfg).items():
+            self.assertNotIn(pin, reserved, n)
+            self.assertTrue(0 <= pin <= 48, n)
+        self.assertIn(cfg.UART_ID, (1, 2))     # UART0 is the REPL
 
 
 if __name__ == "__main__":

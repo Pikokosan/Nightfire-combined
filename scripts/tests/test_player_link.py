@@ -6,6 +6,7 @@ box's position can be compared with what the DAC is really playing.
 Run: py -3 scripts/tests/test_player_link.py
 """
 import os
+import struct
 import sys
 import tempfile
 import types
@@ -50,10 +51,12 @@ def advance(ms):
 
 
 class DrainingI2S:
-    """Never blocks: the fake ESP32 only writes while there is room."""
+    """Like the ESP32's I2S: a write takes the whole chunk at once and the
+    firmware stays blocked in it (blocked()) until the DMA buffer has room
+    for all of it again. ppm: the DAC's sample clock error."""
 
-    def __init__(self, rate):
-        self.rate = rate
+    def __init__(self, rate, ppm=0):
+        self.rate = rate * (1 + ppm / 1e6)
         self.pending = 0
         self.played = 0            # bytes out of the DAC
         self.closed = False
@@ -66,8 +69,8 @@ class DrainingI2S:
         self.pending -= n
         self.played += n
 
-    def room(self):
-        return self.pending + pm.CHUNK_BYTES <= pm.I2S_BUFFER_BYTES
+    def blocked(self):
+        return self.pending > pm.I2S_BUFFER_BYTES
 
     def write(self, buf):
         self.pending += len(buf)
@@ -90,15 +93,20 @@ class FakeEsp32:
         self.alive = True          # False: stops answering and playing (crash)
         self.feeding = True        # False: stops feeding the DAC (stall)
         self.commands = []
+        self.ppm = 0               # the DAC's sample clock error
 
     def make_i2s(self, rate):
-        self.i2s = DrainingI2S(rate)
+        self.i2s = DrainingI2S(rate, self.ppm)
         return self.i2s
 
     def step(self):
+        """One ms of the firmware's loop (player_main.main): answer the UART,
+        then one service() (one chunk), which blocks while the buffer is full."""
         t = now_ms()
         if self.i2s is not None and not self.i2s.closed:
             self.i2s.drain_ms(1)
+            if self.i2s.blocked():
+                return
         if not self.alive:
             return
         for item in [i for i in self.inbox if i[0] <= t]:
@@ -109,14 +117,12 @@ class FakeEsp32:
                 self.outbox.append((t + 1, (reply + "\n").encode()))
         while self.player.events:
             self.outbox.append((t + 1, (self.player.events.pop(0) + "\n").encode()))
-        while (self.feeding and self.player.state == pm.STATE_PLAYING and
-               (self.i2s.room() or self.player.eof_ms is not None)):
+        if self.feeding and self.player.state == pm.STATE_PLAYING:
             self.player.service()
-            if self.player.eof_ms is not None:
-                break
 
     def dac_position_ms(self):
-        return self.player.start_ms + self.i2s.played / (self.i2s.rate * 4 / 1000)
+        # Track time: bytes out at the track's own (nominal) rate.
+        return self.player.start_ms + self.i2s.played / (self.player.rate * 4 / 1000)
 
 
 class BoxUart:
@@ -296,6 +302,99 @@ class FaultTests(LinkTest):
         self.assertEqual(len(events), 1)
         self.assertEqual(self.link.state, nfcp.SHOW_ENDED)
         self.assertIsNone(self.link.fault)
+
+
+class FollowTests(LinkTest):
+    """The box follows the player's clock, not its own. Each STATUS (every
+    500 ms) corrects a quarter of the difference, so a clock error leaves the
+    box about 8 ms per 1000 ppm behind (0.7 ms for an S3 at 44.1 kHz)."""
+
+    LONG = 9                   # an 80 s silent track
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        rate, seconds = 48000, 80
+        size = rate * 4 * seconds
+        with open(os.path.join(cls.dir, "%03d.wav" % cls.LONG), "wb") as f:
+            f.write(b"RIFF" + struct.pack("<I", 36 + size) + b"WAVEfmt " +
+                    struct.pack("<IHHIIHH", 16, 1, 2, rate, rate * 4, 4, 16) + b"data" + struct.pack("<I", size))
+            f.write(bytes(size))
+
+    def play_watching(self, track, ms, last_ms=2000):
+        """Play track for ms; (positions each ms, worst |box - DAC| in the
+        last last_ms while playing, events)."""
+        self.link.load(track)
+        self.link.play(track, 0, fake_time.ticks_us())
+        seen, worst, events = [], 0, []
+        for i in range(ms):
+            events += self.run_ms(1)
+            seen.append(self.link.position_ms())
+            if i >= ms - last_ms and self.link.state == nfcp.SHOW_PLAYING:
+                worst = max(worst, abs(self.link.position_ms() - ESP.dac_position_ms()))
+        return seen, worst, events
+
+    def assert_smooth(self, seen):
+        steps = [b - a for a, b in zip(seen, seen[1:])]
+        self.assertGreaterEqual(min(steps), 0)       # never backwards
+        self.assertLessEqual(max(steps), 2)          # never jumps
+
+    def test_slow_dac_clock_over_80_s(self):
+        # 2000 ppm slow (an S3 at 44.1 kHz is 363): on its own clock the box
+        # would be 150 ms off after 75 s and stop the show.
+        ESP.ppm = -2000
+        seen, worst, events = self.play_watching(self.LONG, 79500, last_ms=60000)
+        self.assertEqual(events, [])
+        self.assertIsNone(self.link.fault)
+        self.assertEqual(self.link.state, nfcp.SHOW_PLAYING)
+        self.assertLess(worst, 10)
+        self.assert_smooth(seen)
+        self.assertAlmostEqual(seen[-1], 79500 * (1 - 0.002), delta=10)
+
+    def test_fast_dac_clock_ends_with_the_player(self):
+        ESP.ppm = 2000
+        seen, worst, events = self.play_watching(7, 6300)
+        self.assertIsNone(self.link.fault)
+        self.assertEqual(self.link.state, nfcp.SHOW_ENDED)
+        self.assertEqual(len(events), 1)
+        end = int(events[0] - (now_ms() - 6300))
+        self.assertAlmostEqual(end, 6000 / 1.002, delta=30)
+        self.assert_smooth(seen[:end - 1])
+        self.assertLess(6000 - seen[end - 2], 30)    # little left to jump at the end
+
+    def test_follows_what_the_player_reports(self):
+        # A player whose estimate is a steady 60 ms behind its DAC (the S3
+        # read 64 ms on the bench): the box goes with the player, slewing.
+        real = ESP.player.position_ms
+        ESP.player.position_ms = lambda: max(0, real() - 60) if ESP.player.state == pm.STATE_PLAYING else real()
+        seen, worst, events = self.play_watching(7, 5500)
+        self.assertIsNone(self.link.fault)
+        self.assertAlmostEqual(self.link.position_ms(), ESP.dac_position_ms() - 60, delta=10)
+        self.assert_smooth(seen)
+
+    def test_slow_box_loop(self):
+        # The real box waits up to 50 ms in recv() between loop passes, so a
+        # STATUS can sit unread that long. Measured at the middle of the
+        # round trip, that delay mostly cancels out.
+        import random
+        rng = random.Random(1)
+        self.link.play(7, 0, fake_time.ticks_us())
+        offs = []
+        start = now_ms()
+        while now_ms() - start < 5500:
+            advance(rng.randint(1, 50))
+            self.link.advance(fake_time.ticks_us())
+            if now_ms() - start > 2500:
+                offs.append(self.link.position_ms() - ESP.dac_position_ms())
+        self.assertIsNone(self.link.fault)
+        mean = sum(offs) / len(offs)
+        self.assertLess(abs(mean), 12, "box %+.1f ms from the DAC on average" % mean)
+
+    def test_drift_too_fast_to_follow_still_stops(self):
+        ESP.ppm = -250000          # 25% slow, more than the 10% slew
+        seen, worst, events = self.play_watching(7, 4000)
+        self.assertEqual(len(events), 1)
+        self.assertTrue(self.link.fault.startswith("player -"), self.link.fault)
 
 
 if __name__ == "__main__":

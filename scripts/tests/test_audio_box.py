@@ -440,7 +440,7 @@ class CommandTests(BoxTest):
         while data:
             fields.append(data[1:1 + data[0]].decode())
             data = data[1 + data[0]:]
-        self.assertEqual(fields[:2], ["audio-box", "0.2.0"])
+        self.assertEqual(fields[:2], ["audio-box", "0.2.1"])
         self.assertTrue(fields[3].startswith("fake-clock stopped"), fields[3])
 
 

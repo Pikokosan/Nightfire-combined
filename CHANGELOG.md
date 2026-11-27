@@ -19,12 +19,54 @@ run).
 | Bridge | usb-master-0.4.7 | Chase START and audio box commands (audio box sync). On the COM12 bridge since 2026-11-24 (installed over USB, permanent; backup in `dist/bridge_backup_20261124_131832`). |
 | Field | field-module 0.3.6 | Dead `loop_once()` removed. On COM16 since 2026-11-25 (backup of 0.3.5 in `dist/field_backup_COM16_20261125`). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
 | Dummy | nrf-dummy 0.2.6 | Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
-| Audio box | audio-box 0.2.0 | Fake clock or the ESP32 player (`PLAYER = "uart"`, not on hardware). COM18 runs 0.1.1 (fake clock). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
-| Audio player | audio-player 0.1.0 | ESP32 + PCM5102A. Not on hardware yet. |
+| Audio box | audio-box 0.2.1 | Fake clock or the ESP32 player (`PLAYER = "uart"`, not on hardware); follows the player's clock (0.2.1). COM18 runs 0.1.1 (fake clock). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
+| Audio player | audio-player 0.2.0 | ESP32 or ESP32-S3 + PCM5102A. On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0), no DAC or SD card yet. |
 | App | 0.4.0 (build 4) | In its own repo, [nightfire-app](https://github.com/Pikokosan/nightfire-app), since 2026-11-25. App changes before then are below. |
 | nRF image | 2026-11-25 build | Background receive, three named images: Nightfire Radio (bridge), Nightfire Field (field modules, dummies), Nightfire Audio (audio box). On COM12 (radio), COM16 (field) and COM18 (audio) since 2026-11-25. The 2026-11-06 build is kept as a baseline. |
 
 ## Unreleased
+
+### Audio box 0.2.1 — follows the player's clock
+- **Changed:** with the ESP32 player (`PLAYER = "uart"`) the box's
+  position no longer runs only on its own clock: each STATUS (every
+  500 ms) corrects a quarter of the difference from the player's
+  position, taken at the middle of the poll's round trip (the box can
+  leave a reply unread up to 50 ms in `recv()`). The correction is
+  slewed in at most 10% of real time, so SHOW_TIME never jumps or runs
+  backwards. Differences of 2 ms or less are left alone; more than
+  150 ms still stops the show. Why: the ESP32-S3 plays 44.1 kHz 363 ppm
+  slow, which on the box's clock would have tripped the 150 ms check
+  after about 7 minutes. A clock error now leaves the box about 8 ms
+  per 1000 ppm behind (0.7 ms for the S3). This holds until the box
+  decodes the LTC itself.
+- **Tests:** `test_player_link.py` 19 (was 14). The fake ESP32 now blocks
+  in its I2S write like the real one (it answered the UART with its
+  buffer part empty, so its position read up to 21 ms early) and can run
+  its DAC fast or slow. New: 2000 ppm slow over 80 s, fast and ending
+  with the player, a player reading 60 ms behind, a box loop that wakes
+  every 1-50 ms (-23 ms on average without the midpoint), drift too fast
+  to follow still stopping. Breaking the follow, the slew or the
+  midpoint each fails a test.
+
+### Audio player 0.2.0 — ESP32-S3, runs without an SD card, self-test
+- **Added:** `audio_box/player/player_config_s3.py`, pins for an ESP32-S3
+  DevKitC-1 (I2S 4/5/6, XSMT 7, SD on SPI2 12/11/13/10, UART1 17/18),
+  clear of the S3's strapping, USB, flash, octal PSRAM and LED pins.
+  `upload_audio_player.ps1 -Board esp32|esp32s3` picks the config.
+- **Changed:** with no SD card (or one it can't read) the player no longer
+  crashes at boot: it says so and runs with no tracks (`LOAD` answers
+  `nofile`). The hardware setup moved into a `Board` class; configs may
+  set `BOARD` and `I2S_ID`.
+- **Added:** `player_main.selftest()`: SD card, UART, and I2S at 48 and
+  44.1 kHz with a 1 kHz tone, timing the writes to check the rate.
+- **On hardware:** the ESP32-S3 N16R8 on COM3 (factory demo erased) runs
+  MicroPython 1.29.0 (`ESP32_GENERIC_S3-SPIRAM_OCT`) and the player.
+  Self-test ok: 48 kHz exact, 44.1 kHz -363 ppm (fine since the box
+  follows the player's clock, below). A 3 s track played from flash through the real I2S: commands,
+  position rate and `ENDED` on time; the position reads a steady 64 ms
+  behind the write timing, to be measured with the DAC in bench test 4.
+- **Tests:** `test_audio_player.py` 16 (was 12): no SD card, the test
+  tone, each pin used once, S3 pins clear of reserved ones.
 
 ## 2026-11-25
 

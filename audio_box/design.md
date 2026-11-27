@@ -360,8 +360,12 @@ but loses that check.
    to 80 ms for the answer. Every 500 ms the box sends STATUS without
    waiting and checks the answer later: the player ending (or `ENDED`)
    ends the track; the player stopped, another track, more than 150 ms
-   off the box's clock, or 2 polls unanswered stop it (fail-stop: the box
-   sends 4 `stopped` SHOW_TIME and goes quiet). Until the native LTC
+   off the box's position, or 2 polls unanswered stop it (fail-stop: the box
+   sends 4 `stopped` SHOW_TIME and goes quiet). Since audio-box 0.2.1 the
+   box follows the player's clock: each STATUS corrects a quarter of the
+   difference (taken at the middle of the round trip), slewed in at most
+   10% of real time, so a player clock off by 1000 ppm leaves the box about
+   8 ms behind (the ESP32-S3 plays 44.1 kHz 363 ppm slow). Until the native LTC
    capture, SHOW_TIME runs on the box's clock from PLAY: 1 ms behind the
    DAC in the tests (the UART latency). Tests:
    `scripts/tests/test_player_link.py` (14) runs the driver against the

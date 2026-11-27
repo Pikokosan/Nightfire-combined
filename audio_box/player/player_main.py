@@ -24,7 +24,7 @@
 import time
 
 APP_NAME = "audio-player"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 
 STATE_STOPPED = 0
 STATE_PLAYING = 1
@@ -281,39 +281,147 @@ def list_tracks(listdir, root):
     return sorted(out)
 
 
+class Board:
+    """The player's hardware from player_config (ESP32 or ESP32-S3 pins)."""
+
+    def __init__(self, cfg=None):
+        if cfg is None:
+            try:
+                import player_config as cfg
+            except ImportError:
+                cfg = None
+        self.cfg = cfg
+        self.root = "/sd"
+        self.sd_error = None
+
+    def get(self, name, default):
+        return getattr(self.cfg, name, default)
+
+    def mount_sd(self):
+        """Mount the SD card at /sd. False (and sd_error says why) if there
+        is no card or it can't be read: the player then runs with no tracks
+        (LOAD answers nofile) until it is reset with a card in."""
+        import os
+        from machine import Pin, SDCard
+        try:
+            sd = SDCard(slot=self.get("SD_SLOT", 2), sck=Pin(self.get("SD_SCK_PIN", 18)),
+                        mosi=Pin(self.get("SD_MOSI_PIN", 23)), miso=Pin(self.get("SD_MISO_PIN", 19)),
+                        cs=Pin(self.get("SD_CS_PIN", 5)))
+            os.mount(sd, self.root)
+        except Exception as e:     # OSError with no card; ValueError for bad pins
+            self.sd_error = repr(e)
+            return False
+        return True
+
+    def make_i2s(self, rate, ibuf=I2S_BUFFER_BYTES):
+        from machine import I2S, Pin
+        return I2S(self.get("I2S_ID", 0), sck=Pin(self.get("I2S_BCK_PIN", 26)),
+                   ws=Pin(self.get("I2S_WS_PIN", 25)), sd=Pin(self.get("I2S_DIN_PIN", 22)),
+                   mode=I2S.TX, bits=16, format=I2S.STEREO, rate=rate, ibuf=ibuf)
+
+    def make_mute(self):
+        from machine import Pin
+        pin = self.get("DAC_XSMT_PIN", None)
+        if pin is None:
+            return None
+        xsmt = Pin(pin, Pin.OUT, value=0)
+        return lambda on: xsmt.value(0 if on else 1)
+
+    def make_uart(self):
+        from machine import UART
+        return UART(self.get("UART_ID", 2), baudrate=self.get("UART_BAUD", 115200),
+                    tx=self.get("UART_TX_PIN", 17), rx=self.get("UART_RX_PIN", 16))
+
+    def tracks(self):
+        import os
+        if self.sd_error is not None:
+            return []
+        try:
+            return list_tracks(os.listdir, self.root)
+        except OSError:
+            return []
+
+    def open_track(self, name):
+        if self.sd_error is not None:
+            raise OSError("no SD card")
+        return open(self.root + "/" + name, "rb")
+
+
+def tone_chunk(rate, hz=1000, level=0.25, samples=None):
+    """Whole cycles of a sine on both channels (16-bit stereo), for selftest."""
+    import math
+    period = rate // hz
+    n = samples or period * max(1, 1024 // period)
+    n -= n % period
+    out = bytearray(n * 4)
+    amp = int(32767 * level)
+    for i in range(n):
+        v = int(amp * math.sin(2 * math.pi * i / period)) & 0xFFFF
+        out[4 * i] = out[4 * i + 2] = v & 0xFF
+        out[4 * i + 1] = out[4 * i + 3] = v >> 8
+    return out
+
+
+def selftest(seconds=2, cfg=None):
+    """Bring-up check, run from the REPL: SD card, UART, and I2S at 48 and
+    44.1 kHz with a 1 kHz tone (audible if the DAC is wired). Timing the
+    writes checks the sample clock even with no DAC: once the DMA buffer is
+    full, writes go at the sample rate. Returns True if all is well."""
+    board = Board(cfg)
+    ok = True
+    print("board:", board.get("BOARD", "esp32"))
+    if board.mount_sd():
+        print("sd: mounted, tracks", board.tracks())
+    else:
+        print("sd: none (%s)" % board.sd_error)
+    try:
+        board.make_uart()
+        print("uart: UART%d tx %d rx %d at %d" % (board.get("UART_ID", 2), board.get("UART_TX_PIN", 17),
+                                                 board.get("UART_RX_PIN", 16), board.get("UART_BAUD", 115200)))
+    except Exception as e:
+        print("uart: FAIL", repr(e))
+        ok = False
+    mute = board.make_mute()
+    for rate in (48000, 44100):
+        try:
+            i2s = board.make_i2s(rate)
+        except Exception as e:
+            print("i2s %d: FAIL %r" % (rate, e))
+            ok = False
+            continue
+        if mute:
+            mute(False)
+        chunk = tone_chunk(rate)
+        for _ in range(I2S_BUFFER_BYTES // len(chunk) + 2):
+            i2s.write(chunk)                        # fill the DMA buffer
+        t0 = time.ticks_us()
+        sent = 0
+        while sent < rate * 4 * seconds:
+            sent += i2s.write(chunk)
+        us = time.ticks_diff(time.ticks_us(), t0)
+        if mute:
+            mute(True)
+        i2s.deinit()
+        measured = sent * 1000000 // (4 * us)
+        ppm = (measured - rate) * 1000000 // rate
+        good = abs(ppm) < 2000
+        ok = ok and good
+        print("i2s %d: %s, measured %d Hz (%+d ppm)" % (rate, "ok" if good else "FAIL", measured, ppm))
+    print("selftest:", "ok" if ok else "FAIL")
+    return ok
+
+
 def main():
     """Run on the ESP32 (main.py calls this)."""
-    import os
-    from machine import I2S, Pin, SDCard, UART
-
-    try:
-        import player_config as cfg
-    except ImportError:
-        cfg = None
-
-    def get(name, default):
-        return getattr(cfg, name, default)
-
-    root = "/sd"
-    sd = SDCard(slot=get("SD_SLOT", 2), sck=Pin(get("SD_SCK_PIN", 18)), mosi=Pin(get("SD_MOSI_PIN", 23)),
-                miso=Pin(get("SD_MISO_PIN", 19)), cs=Pin(get("SD_CS_PIN", 5)))
-    os.mount(sd, root)
-
-    def make_i2s(rate):
-        return I2S(0, sck=Pin(get("I2S_BCK_PIN", 26)), ws=Pin(get("I2S_WS_PIN", 25)),
-                   sd=Pin(get("I2S_DIN_PIN", 22)), mode=I2S.TX, bits=16, format=I2S.STEREO,
-                   rate=rate, ibuf=I2S_BUFFER_BYTES)
-
-    mute = None
-    if get("DAC_XSMT_PIN", None) is not None:
-        xsmt = Pin(get("DAC_XSMT_PIN", None), Pin.OUT, value=0)
-        mute = lambda on: xsmt.value(0 if on else 1)
-
-    player = AudioPlayer(lambda name: open(root + "/" + name, "rb"), make_i2s, mute=mute)
-    proto = LineProtocol(player, lambda: list_tracks(os.listdir, root))
-    uart = UART(get("UART_ID", 2), baudrate=get("UART_BAUD", 115200), tx=get("UART_TX_PIN", 17),
-                rx=get("UART_RX_PIN", 16))
-    print("%s %s: tracks %s" % (APP_NAME, APP_VERSION, list_tracks(os.listdir, root)))
+    board = Board()
+    if board.mount_sd():
+        sd_note = "tracks %s" % board.tracks()
+    else:
+        sd_note = "no SD card (%s), running with no tracks" % board.sd_error
+    player = AudioPlayer(board.open_track, board.make_i2s, mute=board.make_mute())
+    proto = LineProtocol(player, board.tracks)
+    uart = board.make_uart()
+    print("%s %s on %s: %s" % (APP_NAME, APP_VERSION, board.get("BOARD", "esp32"), sd_note))
     while True:
         try:
             if uart.any():

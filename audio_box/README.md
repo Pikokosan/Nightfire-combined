@@ -17,10 +17,12 @@ Where the work stands, the bench, and the parts to order before going on:
   on the old LCD dummy (COM18) and passed the bench check with the bridge
   (`scripts/bench/test_audio_box_bench.py`, 19 of 19). Still to do: modules
   following it on the bench, and the radio A/B.
-- Step 4 (a real player): the player is an ESP32 with a PCM5102A DAC. The
-  LTC reference encoder, decoder and test-track generator, the player
-  firmware and the box's player driver (audio-box 0.2.0, `PLAYER = "uart"`)
-  are done, tested on the PC only. The nRF's LTC capture is next.
+- Step 4 (a real player): the player is an ESP32 (or ESP32-S3) with a
+  PCM5102A DAC. The LTC reference encoder, decoder and test-track
+  generator, the player firmware and the box's player driver (audio-box
+  0.2.0, `PLAYER = "uart"`) are done. The player (audio-player 0.2.0) runs
+  on an ESP32-S3 and plays through its I2S; no DAC or SD card yet. The
+  nRF's LTC capture is next.
 
 ## Layout
 
@@ -35,7 +37,8 @@ Where the work stands, the bench, and the parts to order before going on:
 | `main/ltc.py` | LTC encoder and decoder (reference for the nRF's native decoder) |
 | `tools/make_ltc_track.py` | Makes test tracks: LTC on the right, clicks on the left |
 | `player/player_main.py` | ESP32 player firmware: WAV from SD card to the PCM5102A, UART commands |
-| `player/player_config.py` | Player pins, installed as `player_config.py` |
+| `player/player_config.py` | Player pins for an ESP32 DevKit, installed as `player_config.py` |
+| `player/player_config_s3.py` | Player pins for an ESP32-S3 DevKitC-1 (`-Board esp32s3`) |
 | `player/player_boot.py` | Installed on the ESP32 as `main.py` |
 
 Code the box shares with the other devices (`nfcp.py`, `mesh.py`,
@@ -52,7 +55,10 @@ Then, from the repository root (or the VS Code task "Audio box: upload"):
 To pair it with the bridge like a module, set `PAIR_BUTTON_PIN` in the
 config to a pin with a button to ground and hold the button at power-up.
 
-## The player (ESP32 + PCM5102A)
+## The player (ESP32 or ESP32-S3 + PCM5102A)
+
+The player runs on an ESP32 DevKit or an ESP32-S3 DevKitC-1; only the pins
+differ (`player/player_config.py`, `player/player_config_s3.py`).
 
 Wiring (ESP32 DevKit pins, `player/player_config.py`):
 
@@ -67,6 +73,26 @@ Wiring (ESP32 DevKit pins, `player/player_config.py`):
 | GPIO18 / 23 / 19 / 5 | SD card SCK / MOSI / MISO / CS |
 | GPIO17 (TX) / GPIO16 (RX) | the nice!nano's P0.08 (RX) / P0.06 (TX), and a common GND |
 
+Wiring on an ESP32-S3 DevKitC-1 (`player/player_config_s3.py`). It keeps off
+the strapping pins, USB (19/20), UART0 (43/44, the REPL), the flash
+(26-32), the octal PSRAM (33-37) and the RGB LED (38/48):
+
+| ESP32-S3 | To |
+|---|---|
+| GPIO4 | PCM5102A BCK |
+| GPIO5 | PCM5102A LCK (LRCK) |
+| GPIO6 | PCM5102A DIN |
+| GPIO7 | PCM5102A XSMT |
+| GND | PCM5102A SCK, FMT, FLT, DEMP, GND |
+| 3V3 | PCM5102A VIN, SD card VCC |
+| GPIO12 / 11 / 13 / 10 | SD card SCK / MOSI / MISO / CS |
+| GPIO17 (TX) / GPIO18 (RX) | the nice!nano's P0.08 (RX) / P0.06 (TX), and a common GND |
+
+The S3 needs MicroPython's `ESP32_GENERIC_S3` image; an N8R8 or N16R8 board
+(octal PSRAM) needs its `SPIRAM_OCT` variant. 48 kHz tracks play exactly
+on the S3; 44.1 kHz runs 363 ppm slow (its clock divider). The box
+follows the player's clock (audio-box 0.2.1+), so either works.
+
 The PCM5102A's left output goes to the amplifier. The right output carries
 the LTC back to the nRF (AC coupled and biased; that circuit comes with the
 nRF capture).
@@ -76,6 +102,13 @@ and reinstall it. Install the player (stock MicroPython on the ESP32
 first), then copy tracks to the SD card as `001.wav` ... `999.wav`:
 
     powershell -ExecutionPolicy Bypass -File scripts\install\upload_audio_player.ps1 -Port COM7
+    powershell -ExecutionPolicy Bypass -File scripts\install\upload_audio_player.ps1 -Port COM3 -Board esp32s3
+
+At boot it prints its version, the board and the tracks it found (or
+`no SD card`: it then runs with no tracks). To check the hardware, stop it
+at the REPL (Ctrl-C) and run `import player_main; player_main.selftest()`:
+SD card, UART, and I2S at 48 and 44.1 kHz with a 1 kHz tone on both
+channels, timing the writes to check the sample rate.
 
 ## Making a test track
 

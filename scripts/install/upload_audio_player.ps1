@@ -1,10 +1,23 @@
 # Installs the audio box player (audio_box/player/) on an ESP32 running stock
 # MicroPython: player_main.py, its pin config and a main.py that starts it.
 # Tracks go on the player's SD card by hand (NNN.wav, 16-bit stereo).
+# -Board esp32 (ESP32 DevKit) or esp32s3 (ESP32-S3 DevKitC-1) picks the pin
+# config; -ConfigPath overrides it.
 param(
     [string]$Port = "COM7",
-    [string]$ConfigPath = ".\audio_box\player\player_config.py"
+    [ValidateSet("esp32", "esp32s3")]
+    [string]$Board = "esp32",
+    [string]$ConfigPath = ""
 )
+
+if (-not $ConfigPath) {
+    if ($Board -eq "esp32s3") {
+        $ConfigPath = ".\audio_box\player\player_config_s3.py"
+    }
+    else {
+        $ConfigPath = ".\audio_box\player\player_config.py"
+    }
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -27,7 +40,7 @@ try {
         throw "Audio player upload failed with exit code $LASTEXITCODE."
     }
 
-    Write-Host "Done. The audio player is installed on $Port."
+    Write-Host "Done. The audio player ($ConfigPath) is installed on $Port."
 }
 finally {
     Pop-Location

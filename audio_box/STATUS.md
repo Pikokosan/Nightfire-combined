@@ -26,9 +26,22 @@ now, and what has to be bought before the work can go on.
 - Tests: `test_ltc.py`, `test_audio_player.py`, `test_player_link.py`;
   all 24 Python test files pass.
 
+**Step 4, on hardware so far (2026-11-27):** the player (audio-player
+0.2.0) runs on an ESP32-S3 DevKitC-1 N16R8 on COM3, stock MicroPython
+1.29.0, with no DAC or SD card yet. `selftest()` passes: I2S at 48 kHz
+exact, 44.1 kHz at -363 ppm (the S3's clock divider). The box follows
+the player's clock since audio-box 0.2.1, so 44.1 kHz tracks are fine
+(about 0.7 ms behind; the box's own clock would have tripped the 150 ms
+drift check after about 7 minutes).
+A 3 s track from the board's flash played through the real I2S: the UART
+commands answer right, the position runs at the wall clock's rate, the
+track ends on time with `ENDED`. The reported position is a steady 64 ms
+behind what the write timing implies; whether that is the real output
+delay can only be measured with the DAC and a scope (bench test 4).
+
 **Step 4, still to do:**
-1. Run the player on a real ESP32 + PCM5102A + SD card (needs the parts
-   below). Check: it plays, the UART commands work, the box drives it.
+1. Wire the PCM5102A and an SD card to the S3 and play a real track.
+   Then wire its UART to the box and drive it from the box.
 2. Native LTC capture in the nRF image (C, next to `nrf_radio`):
    comparator, PPI, TIMER capture, the decoder in C, tested against
    `ltc.py`. Needs a MicroPython image rebuild and a reflash of the box.
@@ -52,6 +65,7 @@ now, and what has to be bought before the work can go on.
 | Port | Board | Runs |
 |---|---|---|
 | COM12 | USB bridge | usb-master-0.4.7 (backup of 0.4.6 in `dist/bridge_backup_20261124_131832`) |
+| COM3 | ESP32-S3 DevKitC-1 N16R8 (CH343 USB-serial), the player | MicroPython 1.29.0 (`ESP32_GENERIC_S3`, `SPIRAM_OCT`; image in `dist/micropython_esp32s3/`), audio-player 0.2.0 with the S3 pins. No DAC or SD card yet. The factory LED demo was erased |
 | COM16 | Field module, Pro Micro nRF52840 clone, uid 0xD96E30DD | field-module 0.3.6; no working 32 kHz crystal; all 24 cues open (no igniters) |
 | COM18 | Old LCD dummy, nice!nano, uid 0x62A75130 | audio-box 0.1.1 (fake clock) on the Nightfire Audio image. To make it a dummy again: `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`, and flash the field image (`flash_nrf52840_uf2.ps1 -Device field`) so it is named Nightfire Field |
 
@@ -61,11 +75,11 @@ For the player (step 4):
 
 | Part | How many | Why / notes |
 |---|---|---|
-| ESP32 dev board (ESP32-WROOM-32 DevKit, 38-pin) | 1 (2 to have a spare) | Runs the player. The default pins in `player/player_config.py` assume this board; another ESP32 variant may need other pins |
+| ESP32 dev board | 0 (have one) | The ESP32-S3 DevKitC-1 on COM3 runs the player (`player_config_s3.py`); a classic ESP32 DevKit also works (`player_config.py`) |
 | PCM5102A I2S DAC module | 1 (2 to have a spare) | The common modules have solder jumpers for SCK, FMT, FLT, DEMP and XSMT; set them as in the README wiring table |
 | microSD card module, SPI, 3.3 V | 1 | For the tracks. A module made for 3.3 V logic (the ESP32 is 3.3 V) |
 | microSD card, 8–32 GB | 1 | Formatted FAT32 |
-| 3.5 mm stereo jack breakout | 1 | Left channel to the amplifier or a powered speaker to listen |
+| 3.5 mm stereo jack breakout | 1 (optional) | Only if the DAC module has no L/R pins: left channel to the amplifier or a powered speaker. Not the module's own jack for listening: the LTC buzz is on the right |
 
 For the LTC input to the nRF (step 4):
 
@@ -87,10 +101,12 @@ For measuring and more modules:
 
 ## When the parts arrive
 
-1. Flash stock MicroPython on the ESP32, wire the DAC and SD card (README),
+1. (The S3 already has MicroPython and the player.) Wire the DAC and SD
+   card (README, S3 table),
    copy a test track: `py -3 audio_box/tools/make_ltc_track.py 007.wav
    --seconds 60 --cues 500,1500,3000`, install the player with
-   `scripts/install/upload_audio_player.ps1`.
+   `scripts/install/upload_audio_player.ps1 -Port COM3 -Board esp32s3` if
+   the player changed. Run `player_main.selftest()` for a tone.
 2. Wire the ESP32's UART to COM18, set `PLAYER = "uart"` in the box config,
    reinstall the box (`upload_audio_box.ps1`), and drive it with
    `scripts/bench/test_audio_box_bench.py`.

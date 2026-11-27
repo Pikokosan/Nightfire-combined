@@ -4,8 +4,12 @@
 # UartPlayer has the same interface as audio_main.FakePlayer, so the box
 # doesn't care which one it has. Until the box decodes the LTC from the DAC
 # (step 4, native capture), the position runs on the box's own clock from
-# the moment the player confirms PLAY, and is checked against the player's
-# STATUS every POLL_MS:
+# the moment the player confirms PLAY and follows the player's STATUS, asked
+# every POLL_MS. The player's sample clock need not match the box's (an
+# ESP32-S3 plays 44.1 kHz 363 ppm slow), so each STATUS corrects a quarter
+# of the difference (FOLLOW_GAIN), taken at the middle of the poll's round
+# trip. The correction is slewed in, at most 1/SLEW of real time, so the
+# position never jumps or runs backwards. It also checks:
 # - the player reports the track ended (or sends ENDED): the track ends;
 # - the player reports it stopped, or its position is more than DRIFT_MS
 #   from the box's, or it misses MISS_LIMIT polls: the box stops (fail-stop:
@@ -23,6 +27,9 @@ PLAYER_REPLY_MS = 80
 PLAYER_POLL_MS = 500
 PLAYER_MISS_LIMIT = 2
 PLAYER_DRIFT_MS = 150
+PLAYER_FOLLOW_GAIN = 4          # correct 1/4 of the difference per STATUS
+PLAYER_DEADBAND_MS = 2          # smaller differences are left alone
+PLAYER_SLEW = 10                # correct at most 1 ms per 10 ms of real time
 
 
 class UartPlayer:
@@ -43,6 +50,8 @@ class UartPlayer:
         self.fault = None           # why the box stopped the track, if it did
         self.stopped_now = False    # advance(): the box stopped it (fault)
         self.player_pos = None      # last position the player reported
+        self.player_off = None      # its last difference from the box's, ms
+        self.trim_us = 0            # correction still to slew in
 
     # --- UART -------------------------------------------------------------
     def send(self, line):
@@ -82,9 +91,10 @@ class UartPlayer:
             if self.state == SHOW_PLAYING:
                 self.end()
         elif words[0] == "STATUS" and len(words) == 5:
+            sent = self.poll_sent_ms
             self.poll_sent_ms = None
             self.misses = 0
-            self.check_status(int(words[1]), int(words[2]), int(words[3]))
+            self.check_status(int(words[1]), int(words[2]), int(words[3]), sent)
 
     # --- the FakePlayer interface ----------------------------------------
     def length_of(self, track):
@@ -105,6 +115,7 @@ class UartPlayer:
         self.state = SHOW_STOPPED
         self.base_ms = 0
         self.played_us = 0
+        self.trim_us = 0
         return ACK_OK
 
     def play(self, track, from_ms, now_us):
@@ -136,6 +147,8 @@ class UartPlayer:
         self.poll_sent_ms = None
         self.last_poll_ms = time.ticks_ms()
         self.player_pos = None
+        self.player_off = None
+        self.trim_us = 0
         return ACK_OK
 
     def stop(self, now_us):
@@ -145,6 +158,7 @@ class UartPlayer:
             self.step(now_us)
             self.base_ms = self.position_ms()
             self.played_us = 0
+        self.trim_us = 0
         self.state = SHOW_STOPPED
         self.request("STOP", ("OK STOP",))
         return playing
@@ -172,17 +186,22 @@ class UartPlayer:
         d = time.ticks_diff(now_us, self.last_us)
         self.last_us = now_us
         if d > 0:
-            self.played_us += d
+            limit = d // PLAYER_SLEW
+            adj = max(-limit, min(limit, self.trim_us))
+            self.trim_us -= adj
+            self.played_us += d + adj
 
     def end(self):
         self.base_ms = self.length_ms
         self.played_us = 0
+        self.trim_us = 0
         self.state = SHOW_ENDED
 
     def halt(self, why):
         """The box stops the track: the player can't be trusted."""
         self.base_ms = self.position_ms()
         self.played_us = 0
+        self.trim_us = 0
         self.state = SHOW_STOPPED
         self.fault = why
         self.stopped_now = True
@@ -204,7 +223,7 @@ class UartPlayer:
         if self.poll_sent_ms is None and time.ticks_diff(now_ms, self.last_poll_ms) >= PLAYER_POLL_MS:
             self.poll(now_ms)
 
-    def check_status(self, track, pos, state):
+    def check_status(self, track, pos, state, sent_ms=None):
         self.player_pos = pos
         if self.state != SHOW_PLAYING:
             return
@@ -215,6 +234,17 @@ class UartPlayer:
         elif state != 1:
             self.halt("player stopped")
         else:
-            off = pos - self.position_ms()
+            # The box's position now (position_ms() is as of the last step),
+            # then back to the middle of the round trip: when the player
+            # most likely read its position.
+            mine = self.position_ms() + time.ticks_diff(time.ticks_us(), self.last_us) // 1000
+            if sent_ms is not None:
+                mine -= time.ticks_diff(time.ticks_ms(), sent_ms) // 2
+            off = pos - mine
+            self.player_off = off
             if off > PLAYER_DRIFT_MS or off < -PLAYER_DRIFT_MS:
                 self.halt("player %+d ms off" % off)
+            elif off > PLAYER_DEADBAND_MS or off < -PLAYER_DEADBAND_MS:
+                self.trim_us = off * 1000 // PLAYER_FOLLOW_GAIN
+            else:
+                self.trim_us = 0
