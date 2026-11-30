@@ -28,7 +28,7 @@ run).
 
 ## 2026-11-28
 
-### Audio player — soak test; the S3 makes 44.1 kHz fine after all
+### Audio player — soak test; the S3 makes 44.1 kHz fine after all — `bd8c9d7`
 - **Added:** `audio_box/player/soak_test.py`, run on the board with no DAC
   or SD card: a 60 s track written to its flash, played 3 times in a loop
   like `main()` (a STATUS every 500 ms), measuring the gaps between I2S
