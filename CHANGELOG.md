@@ -28,7 +28,7 @@ run).
 
 ## 2026-11-30
 
-### Mesh — SX1262 radio design draft (branch `sx1262-radio`)
+### Mesh — SX1262 radio design draft (branch `sx1262-radio`) — `62f71ea`
 - **Added:** [docs/sx1262_radio_design.md](docs/sx1262_radio_design.md):
   moving every radio to an SX1262 on US 915 MHz. FCC 15.247 routes (DTS
   at 500 kHz, not hopping), airtime for the real frame sizes (SHOW_TIME
