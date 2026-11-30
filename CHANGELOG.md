@@ -26,6 +26,17 @@ run).
 
 ## Unreleased
 
+## 2026-11-30
+
+### Mesh — SX1262 radio design draft (branch `sx1262-radio`)
+- **Added:** [docs/sx1262_radio_design.md](docs/sx1262_radio_design.md):
+  moving every radio to an SX1262 on US 915 MHz. FCC 15.247 routes (DTS
+  at 500 kHz, not hopping), airtime for the real frame sizes (SHOW_TIME
+  27 B: 0.28 ms today, 5.5 ms LoRa SF5 / 500 kHz, 16.7 ms SF7), GFSK
+  against LoRa, nRF52840 + SX1262 boards preferred (keeps the nRF code
+  and LTC capture), an `sx1262_radio` driver with `nrf_radio`'s API, the
+  mesh timing changes, and a measure-first plan. Nothing built.
+
 ## 2026-11-28
 
 ### Audio player — soak test; the S3 makes 44.1 kHz fine after all — `bd8c9d7`
