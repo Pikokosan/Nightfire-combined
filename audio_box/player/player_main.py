@@ -365,8 +365,9 @@ def tone_chunk(rate, hz=1000, level=0.25, samples=None):
 def selftest(seconds=2, cfg=None):
     """Bring-up check, run from the REPL: SD card, UART, and I2S at 48 and
     44.1 kHz with a 1 kHz tone (audible if the DAC is wired). Timing the
-    writes checks the sample clock even with no DAC: once the DMA buffer is
-    full, writes go at the sample rate. Returns True if all is well."""
+    writes checks the sample rate roughly even with no DAC (once the DMA
+    buffer is full, writes go at the sample rate); soak_test.py measures
+    it properly. Returns True if all is well."""
     board = Board(cfg)
     ok = True
     print("board:", board.get("BOARD", "esp32"))
@@ -394,19 +395,36 @@ def selftest(seconds=2, cfg=None):
         chunk = tone_chunk(rate)
         for _ in range(I2S_BUFFER_BYTES // len(chunk) + 2):
             i2s.write(chunk)                        # fill the DMA buffer
+        # A write returns when a whole DMA descriptor (256 frames, ~5.8 ms)
+        # frees up, so timing just the first and last write can be off by
+        # thousands of ppm over a few seconds. Fit a line through every
+        # write's (time, bytes) instead, in exact integers.
         t0 = time.ticks_us()
         sent = 0
+        n = st = ss = stt = sts = 0
         while sent < rate * 4 * seconds:
             sent += i2s.write(chunk)
-        us = time.ticks_diff(time.ticks_us(), t0)
+            t = time.ticks_diff(time.ticks_us(), t0)
+            n += 1
+            st += t
+            ss += sent
+            stt += t * t
+            sts += t * sent
         if mute:
             mute(True)
         i2s.deinit()
-        measured = sent * 1000000 // (4 * us)
-        ppm = (measured - rate) * 1000000 // rate
+        # bytes per us = (n*sts - st*ss) / (n*stt - st*st); 4 bytes a frame
+        num = (n * sts - st * ss) * 1000000
+        den = (n * stt - st * st) * 4
+        measured = num // den
+        ppm = (num - rate * den) * 1000000 // (rate * den)
+        # Only a coarse check: it catches a wrong rate setting (thousands of
+        # ppm), not small errors; it reads a few hundred ppm off on an S3
+        # whose clock the 60 s soak test (soak_test.py) puts within 2 ppm.
         good = abs(ppm) < 2000
         ok = ok and good
-        print("i2s %d: %s, measured %d Hz (%+d ppm)" % (rate, "ok" if good else "FAIL", measured, ppm))
+        print("i2s %d: %s, about %d Hz (coarse; soak_test.py measures it)" % (
+            rate, "ok" if good else "FAIL", measured))
     print("selftest:", "ok" if ok else "FAIL")
     return ok
 

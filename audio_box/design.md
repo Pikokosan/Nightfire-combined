@@ -365,7 +365,9 @@ but loses that check.
    box follows the player's clock: each STATUS corrects a quarter of the
    difference (taken at the middle of the round trip), slewed in at most
    10% of real time, so a player clock off by 1000 ppm leaves the box about
-   8 ms behind (the ESP32-S3 plays 44.1 kHz 363 ppm slow). Until the native LTC
+   8 ms behind (the ESP32-S3's I2S measured within 2 ppm of its own
+   clock at 44.1 and 48 kHz over 60 s; the box's crystal and the
+   ESP32's are tens of ppm apart at most). Until the native LTC
    capture, SHOW_TIME runs on the box's clock from PLAY: 1 ms behind the
    DAC in the tests (the UART latency). Tests:
    `scripts/tests/test_player_link.py` (14) runs the driver against the

@@ -20,11 +20,33 @@ run).
 | Field | field-module 0.3.6 | Dead `loop_once()` removed. On COM16 since 2026-11-25 (backup of 0.3.5 in `dist/field_backup_COM16_20261125`). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
 | Dummy | nrf-dummy 0.2.6 | Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
 | Audio box | audio-box 0.2.1 | Fake clock or the ESP32 player (`PLAYER = "uart"`, not on hardware); follows the player's clock (0.2.1). COM18 runs 0.1.1 (fake clock). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
-| Audio player | audio-player 0.2.0 | ESP32 or ESP32-S3 + PCM5102A. On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0), no DAC or SD card yet. |
+| Audio player | audio-player 0.2.0 | ESP32 or ESP32-S3 + PCM5102A. On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0), no DAC or SD card yet; soak test passed 2026-11-28. |
 | App | 0.4.0 (build 4) | In its own repo, [nightfire-app](https://github.com/Pikokosan/nightfire-app), since 2026-11-25. App changes before then are below. |
 | nRF image | 2026-11-25 build | Background receive, three named images: Nightfire Radio (bridge), Nightfire Field (field modules, dummies), Nightfire Audio (audio box). On COM12 (radio), COM16 (field) and COM18 (audio) since 2026-11-25. The 2026-11-06 build is kept as a baseline. |
 
 ## Unreleased
+
+## 2026-11-28
+
+### Audio player — soak test; the S3 makes 44.1 kHz fine after all
+- **Added:** `audio_box/player/soak_test.py`, run on the board with no DAC
+  or SD card: a 60 s track written to its flash, played 3 times in a loop
+  like `main()` (a STATUS every 500 ms), measuring the gaps between I2S
+  writes, the position's rate against the board's clock and free memory.
+- **On hardware (COM3):** 48 kHz and 44.1 kHz, 3 plays each: no dropouts
+  (longest gap 15.7 / 16.7 ms against an 85 / 93 ms buffer), position
+  rate within 2 ppm, at most 3.7 ms off its line, every play ended on
+  time with `ENDED`, free memory 7.9 MB at the lowest.
+- **Corrected:** the S3 does not play 44.1 kHz 363 ppm slow, as the
+  2026-11-27 entries say. That came from `selftest()` timing the first
+  and last I2S write over 2 s; a write returns a DMA descriptor (5.8 ms)
+  at a time, so that is off by hundreds of ppm. `selftest()` now fits a
+  line through every write and calls the result a coarse check: its
+  reading still moves a few hundred ppm from run to run (44.1 kHz read
+  -273, then +250 ppm; 48 kHz +83 to +190, though 48 kHz has an exact
+  divider). The box following the
+  player's clock (audio-box 0.2.1) stays: the two boards' crystals can
+  differ by tens of ppm, and a stalled player is still caught.
 
 ## 2026-11-27
 

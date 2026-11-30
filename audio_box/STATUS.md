@@ -28,11 +28,14 @@ now, and what has to be bought before the work can go on.
 
 **Step 4, on hardware so far (2026-11-27):** the player (audio-player
 0.2.0) runs on an ESP32-S3 DevKitC-1 N16R8 on COM3, stock MicroPython
-1.29.0, with no DAC or SD card yet. `selftest()` passes: I2S at 48 kHz
-exact, 44.1 kHz at -363 ppm (the S3's clock divider). The box follows
-the player's clock since audio-box 0.2.1, so 44.1 kHz tracks are fine
-(about 0.7 ms behind; the box's own clock would have tripped the 150 ms
-drift check after about 7 minutes).
+1.29.0, with no DAC or SD card yet. `selftest()` passes. The soak test
+(`player/soak_test.py`, 2026-11-28): a 60 s track from flash played 3
+times at 48 kHz and 3 at 44.1 kHz, no dropouts (longest gap between I2S
+writes 15.7 / 16.7 ms against an 85 / 93 ms buffer), the position's rate
+within 2 ppm of the board's clock at both rates and at most 3.7 ms off
+that line, every play ending on time with `ENDED`, free memory steady
+(7.9 MB lowest). Reads from an SD card will add to the gaps; check them
+again with the card.
 A 3 s track from the board's flash played through the real I2S: the UART
 commands answer right, the position runs at the wall clock's rate, the
 track ends on time with `ENDED`. The reported position is a steady 64 ms

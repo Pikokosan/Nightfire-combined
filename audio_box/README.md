@@ -40,6 +40,7 @@ Where the work stands, the bench, and the parts to order before going on:
 | `player/player_config.py` | Player pins for an ESP32 DevKit, installed as `player_config.py` |
 | `player/player_config_s3.py` | Player pins for an ESP32-S3 DevKitC-1 (`-Board esp32s3`) |
 | `player/player_boot.py` | Installed on the ESP32 as `main.py` |
+| `player/soak_test.py` | Soak test on the board: a long track from flash, dropouts and clock rate |
 
 Code the box shares with the other devices (`nfcp.py`, `mesh.py`,
 `module_link.py`, `module_ota.py`, `nrf_module_common.py`) stays in
@@ -89,9 +90,9 @@ the strapping pins, USB (19/20), UART0 (43/44, the REPL), the flash
 | GPIO17 (TX) / GPIO18 (RX) | the nice!nano's P0.08 (RX) / P0.06 (TX), and a common GND |
 
 The S3 needs MicroPython's `ESP32_GENERIC_S3` image; an N8R8 or N16R8 board
-(octal PSRAM) needs its `SPIRAM_OCT` variant. 48 kHz tracks play exactly
-on the S3; 44.1 kHz runs 363 ppm slow (its clock divider). The box
-follows the player's clock (audio-box 0.2.1+), so either works.
+(octal PSRAM) needs its `SPIRAM_OCT` variant. Both 44.1 and 48 kHz play
+at the right rate (within 2 ppm over 60 s), and the box follows the
+player's clock anyway (audio-box 0.2.1+).
 
 The PCM5102A's left output goes to the amplifier. The right output carries
 the LTC back to the nRF (AC coupled and biased; that circuit comes with the
@@ -108,7 +109,15 @@ At boot it prints its version, the board and the tracks it found (or
 `no SD card`: it then runs with no tracks). To check the hardware, stop it
 at the REPL (Ctrl-C) and run `import player_main; player_main.selftest()`:
 SD card, UART, and I2S at 48 and 44.1 kHz with a 1 kHz tone on both
-channels, timing the writes to check the sample rate.
+channels, timing the writes for a rough check of the sample rate.
+
+`player/soak_test.py` is the longer check, still with no DAC or SD card:
+it writes a 60 s track to the board's flash and plays it three times,
+measuring the gaps between I2S writes (dropouts), the position's rate
+against the board's clock, and free memory (about 7 minutes at 48 kHz,
+most of it writing the track; `soak_test.clean()` deletes it):
+
+    mpremote connect COM3 run audio_box/player/soak_test.py
 
 ## Making a test track
 

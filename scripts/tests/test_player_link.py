@@ -307,7 +307,7 @@ class FaultTests(LinkTest):
 class FollowTests(LinkTest):
     """The box follows the player's clock, not its own. Each STATUS (every
     500 ms) corrects a quarter of the difference, so a clock error leaves the
-    box about 8 ms per 1000 ppm behind (0.7 ms for an S3 at 44.1 kHz)."""
+    box about 8 ms per 1000 ppm behind (well under 1 ms for real crystals)."""
 
     LONG = 9                   # an 80 s silent track
 
@@ -340,7 +340,7 @@ class FollowTests(LinkTest):
         self.assertLessEqual(max(steps), 2)          # never jumps
 
     def test_slow_dac_clock_over_80_s(self):
-        # 2000 ppm slow (an S3 at 44.1 kHz is 363): on its own clock the box
+        # 2000 ppm slow (real crystals: tens of ppm): on its own clock the box
         # would be 150 ms off after 75 s and stop the show.
         ESP.ppm = -2000
         seen, worst, events = self.play_watching(self.LONG, 79500, last_ms=60000)

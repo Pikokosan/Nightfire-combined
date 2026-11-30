@@ -5,8 +5,8 @@
 # doesn't care which one it has. Until the box decodes the LTC from the DAC
 # (step 4, native capture), the position runs on the box's own clock from
 # the moment the player confirms PLAY and follows the player's STATUS, asked
-# every POLL_MS. The player's sample clock need not match the box's (an
-# ESP32-S3 plays 44.1 kHz 363 ppm slow), so each STATUS corrects a quarter
+# every POLL_MS. The player's sample clock need not match the box's (two
+# crystals, tens of ppm apart), so each STATUS corrects a quarter
 # of the difference (FOLLOW_GAIN), taken at the middle of the poll's round
 # trip. The correction is slewed in, at most 1/SLEW of real time, so the
 # position never jumps or runs backwards. It also checks:
