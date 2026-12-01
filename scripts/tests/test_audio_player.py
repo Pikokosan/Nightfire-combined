@@ -173,6 +173,10 @@ class CommandTests(PlayerTest):
         # 300 bytes without a newline can't be a command: dropped.
         self.assertEqual(self.proto.feed(b"x" * 300), [])
         self.assertEqual(self.proto.feed(b"\nPING\n"), ["PONG audio-player " + pm.APP_VERSION])
+        # Junk from the box resetting (no newline, not UTF-8), then a command
+        # framed as the box sends it ("\nPING\n"): the junk is its own line.
+        self.assertEqual(self.proto.feed(b"\x02\xe0\x8f\x00@j\xec\xff.\x80 \x00"), [])
+        self.assertEqual(self.proto.feed(b"\nPING\n"), ["ERR ?", "PONG audio-player " + pm.APP_VERSION])
 
     def test_play_refusals(self):
         self.assertEqual(self.ask("PLAY 7 3000"), "ERR PLAY 7 range")

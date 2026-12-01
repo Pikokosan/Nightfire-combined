@@ -27,7 +27,7 @@ now, and what has to be bought before the work can go on.
   all 24 Python test files pass.
 
 **Step 4, on hardware so far (2026-11-27):** the player (audio-player
-0.2.0) runs on an ESP32-S3 DevKitC-1 N16R8 on COM3, stock MicroPython
+0.2.1) runs on an ESP32-S3 DevKitC-1 N16R8 on COM3, stock MicroPython
 1.29.0, with no DAC or SD card yet. `selftest()` passes. The soak test
 (`player/soak_test.py`, 2026-11-28): a 60 s track from flash played 3
 times at 48 kHz and 3 at 44.1 kHz, no dropouts (longest gap between I2S
@@ -42,9 +42,25 @@ track ends on time with `ENDED`. The reported position is a steady 64 ms
 behind what the write timing implies; whether that is the real output
 delay can only be measured with the DAC and a scope (bench test 4).
 
+**Box to player over the UART (2026-12-01):** the S3's GPIO17/18 wired
+to COM18's P0.08/P0.06 and GND. The box (audio-box 0.2.2, `PLAYER =
+"uart"`) drove the player through `player_link.UartPlayer` from its REPL,
+with a 30 s track on the S3's flash: PING, LOAD (and a missing track),
+STATUS round trip 5-9 ms, PLAY, the track ending on time (30,084 ms) by
+the player's STATUS, PLAY from 20 s, STOP. The box follows the player
+within 9 ms once settled. It starts about 85 ms ahead (the player counts
+only what has left its DMA buffer) and takes about 5 s to settle: which
+of the two is the real output is bench test 4 again. Found and fixed
+(box 0.2.2, player 0.2.1): the box's TX glitches as it resets, the junk
+spoiled the player's next command, so the box's first LOAD after a reset
+failed (3 of 3); and junk that isn't UTF-8 coming back would have thrown
+in the box's loop and stopped the show. Every line now goes out with a
+newline before it too, and the box drops lines it can't decode; 5 of 5
+resets then fine.
+
 **Step 4, still to do:**
-1. Wire the PCM5102A and an SD card to the S3 and play a real track.
-   Then wire its UART to the box and drive it from the box.
+1. Wire the PCM5102A and an SD card to the S3 and play a real track
+   from the box (the UART is wired and tested).
 2. Native LTC capture in the nRF image (C, next to `nrf_radio`):
    comparator, PPI, TIMER capture, the decoder in C, tested against
    `ltc.py`. Needs a MicroPython image rebuild and a reflash of the box.
@@ -68,9 +84,9 @@ delay can only be measured with the DAC and a scope (bench test 4).
 | Port | Board | Runs |
 |---|---|---|
 | COM12 | USB bridge | usb-master-0.4.7 (backup of 0.4.6 in `dist/bridge_backup_20261124_131832`) |
-| COM3 | ESP32-S3 DevKitC-1 N16R8 (CH343 USB-serial), the player | MicroPython 1.29.0 (`ESP32_GENERIC_S3`, `SPIRAM_OCT`; image in `dist/micropython_esp32s3/`), audio-player 0.2.0 with the S3 pins. No DAC or SD card yet. The factory LED demo was erased |
+| COM3 | ESP32-S3 DevKitC-1 N16R8 (CH343 USB-serial), the player | MicroPython 1.29.0 (`ESP32_GENERIC_S3`, `SPIRAM_OCT`; image in `dist/micropython_esp32s3/`), audio-player 0.2.1 with the S3 pins. UART wired to COM18 (GPIO17 to P0.08, GPIO18 to P0.06, GND). No DAC or SD card yet. The factory LED demo was erased |
 | COM16 | Field module, Pro Micro nRF52840 clone, uid 0xD96E30DD | field-module 0.3.6; no working 32 kHz crystal; all 24 cues open (no igniters) |
-| COM18 | Old LCD dummy, nice!nano, uid 0x62A75130 | audio-box 0.1.1 (fake clock) on the Nightfire Audio image. To make it a dummy again: `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`, and flash the field image (`flash_nrf52840_uf2.ps1 -Device field`) so it is named Nightfire Field |
+| COM18 | Old LCD dummy, nice!nano, uid 0x62A75130 | audio-box 0.2.2 with `PLAYER = "uart"` (the S3 on COM3) on the Nightfire Audio image; for the fake clock again, reinstall with `-ConfigPath audio_box/configs/audio_box.py`. To make it a dummy again: `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`, and flash the field image (`flash_nrf52840_uf2.ps1 -Device field`) so it is named Nightfire Field |
 
 ## Parts to order
 
@@ -110,7 +126,7 @@ For measuring and more modules:
    --seconds 60 --cues 500,1500,3000`, install the player with
    `scripts/install/upload_audio_player.ps1 -Port COM3 -Board esp32s3` if
    the player changed. Run `player_main.selftest()` for a tone.
-2. Wire the ESP32's UART to COM18, set `PLAYER = "uart"` in the box config,
-   reinstall the box (`upload_audio_box.ps1`), and drive it with
-   `scripts/bench/test_audio_box_bench.py`.
+2. (The UART is wired and COM18 runs `PLAYER = "uart"`.) Drive it with
+   `scripts/bench/test_audio_box_bench.py`, which still assumes the
+   fake clock's 10 min track 7: point it at the real track first.
 3. Then the native LTC capture, and bench test 4 with the logic analyser.

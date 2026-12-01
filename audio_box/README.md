@@ -20,8 +20,9 @@ Where the work stands, the bench, and the parts to order before going on:
 - Step 4 (a real player): the player is an ESP32 (or ESP32-S3) with a
   PCM5102A DAC. The LTC reference encoder, decoder and test-track
   generator, the player firmware and the box's player driver (audio-box
-  0.2.0, `PLAYER = "uart"`) are done. The player (audio-player 0.2.0) runs
-  on an ESP32-S3 and plays through its I2S; no DAC or SD card yet. The
+  0.2.2, `PLAYER = "uart"`) are done. The player (audio-player 0.2.1) runs
+  on an ESP32-S3 and plays through its I2S, driven by the box over the
+  UART; no DAC or SD card yet. The
   nRF's LTC capture is next.
 
 ## Layout

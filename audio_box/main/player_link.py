@@ -55,10 +55,15 @@ class UartPlayer:
 
     # --- UART -------------------------------------------------------------
     def send(self, line):
-        self.uart.write((line + "\n").encode())
+        # A newline first as well: junk on the wire (a board resetting
+        # glitches its TX pin) then ends up a line of its own, which the
+        # player answers "ERR ?", instead of spoiling this command.
+        self.uart.write(("\n" + line + "\n").encode())
 
     def lines(self):
-        """Complete lines received so far."""
+        """Complete lines received so far. Lines that aren't text (junk
+        from the player resetting) are dropped: decoding them would raise,
+        and the main loop would stop the show."""
         if self.uart.any():
             self.rx += self.uart.read() or b""
         out = []
@@ -66,7 +71,10 @@ class UartPlayer:
             line, self.rx = self.rx.split(b"\n", 1)
             line = line.strip()
             if line:
-                out.append(line.decode())
+                try:
+                    out.append(line.decode())
+                except UnicodeError:
+                    pass
         if len(self.rx) > 200:
             self.rx = b""
         return out

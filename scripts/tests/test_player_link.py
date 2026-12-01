@@ -111,12 +111,13 @@ class FakeEsp32:
             return
         for item in [i for i in self.inbox if i[0] <= t]:
             self.inbox.remove(item)
-            for line in item[1].decode().splitlines():
-                self.commands.append(line)
+            for line in item[1].decode("latin-1").splitlines():
+                if line.strip():
+                    self.commands.append(line.strip())
             for reply in self.proto.feed(item[1]):
-                self.outbox.append((t + 1, (reply + "\n").encode()))
+                self.outbox.append((t + 1, ("\n" + reply + "\n").encode()))
         while self.player.events:
-            self.outbox.append((t + 1, (self.player.events.pop(0) + "\n").encode()))
+            self.outbox.append((t + 1, ("\n" + self.player.events.pop(0) + "\n").encode()))
         if self.feeding and self.player.state == pm.STATE_PLAYING:
             self.player.service()
 
@@ -205,6 +206,30 @@ class LoadPlayTests(LinkTest):
         self.assertEqual(ESP.commands[-3:], ["STOP", "LOAD 8", "PLAY 8 500"])
         self.assertEqual((self.link.track, self.link.length_ms), (8, 2000))
         self.run_ms(400)
+        self.assertLess(abs(self.link.position_ms() - ESP.dac_position_ms()), 5)
+
+    # What the S3 heard while the box reset on the bench (2026-12-01): no
+    # newline, some of it printable, not UTF-8.
+    JUNK = b"\x02\xe0\x8f\x00@j\xec\xff.\x80 \x00\x00\x00\x00"
+
+    def test_junk_from_a_box_reset(self):
+        # It sits in the player's line buffer; the box's first command still
+        # gets through (before 0.2.2 it became "ERR ?" and LOAD failed).
+        ESP.proto.feed(self.JUNK)
+        self.assertEqual(self.link.load(7), nfcp.ACK_OK)
+        self.assertEqual(ESP.commands[-1], "LOAD 7")
+
+    def test_junk_from_a_player_reset(self):
+        # Junk ahead of the player's reply and mid-play: neither raises (the
+        # box's main loop would stop the show) nor loses the reply.
+        ESP.outbox.append((now_ms(), self.JUNK))
+        self.assertEqual(self.link.load(7), nfcp.ACK_OK)
+        self.link.play(7, 0, fake_time.ticks_us())
+        self.run_ms(1000)
+        ESP.outbox.append((now_ms(), self.JUNK + b"\n" + self.JUNK))
+        self.run_ms(2000)
+        self.assertEqual(self.link.state, nfcp.SHOW_PLAYING)
+        self.assertIsNone(self.link.fault)
         self.assertLess(abs(self.link.position_ms() - ESP.dac_position_ms()), 5)
 
     def test_player_not_answering_play(self):

@@ -24,7 +24,7 @@
 import time
 
 APP_NAME = "audio-player"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 
 STATE_STOPPED = 0
 STATE_PLAYING = 1
@@ -442,11 +442,14 @@ def main():
     print("%s %s on %s: %s" % (APP_NAME, APP_VERSION, board.get("BOARD", "esp32"), sd_note))
     while True:
         try:
+            # Every line goes out with a newline before it too, so junk on
+            # the wire (the box resetting) is a line of its own, not part of
+            # the next reply. LineProtocol skips the empty lines this makes.
             if uart.any():
                 for reply in proto.feed(uart.read()):
-                    uart.write(reply + "\n")
+                    uart.write("\n" + reply + "\n")
             while player.events:
-                uart.write(player.events.pop(0) + "\n")
+                uart.write("\n" + player.events.pop(0) + "\n")
             if not player.service():
                 time.sleep_ms(2)
         except Exception as e:
