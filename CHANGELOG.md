@@ -26,7 +26,9 @@ run).
 
 ## Unreleased
 
-### Audio box 0.2.2, audio player 0.2.1 — the box drives the player over the UART
+## 2026-12-01
+
+### Audio box 0.2.2, audio player 0.2.1 — the box drives the player over the UART — `b998b36`
 - **On hardware (2026-12-01):** the S3 on COM3 wired to the box on COM18
   (GPIO17 to P0.08, GPIO18 to P0.06, GND). From the box's REPL,
   `player_link.UartPlayer` with a 30 s track on the S3's flash: PING,
