@@ -9,13 +9,22 @@
 #   PING              -> PONG audio-player <version>
 #   LIST              -> TRACKS <n>,<n>,...
 #   LOAD n            -> OK LOAD n <length_ms>     | ERR LOAD n <why>
-#   PLAY n from_ms    -> OK PLAY n                 | ERR PLAY n <why>
+#   PLAY n from_ms    -> OK PLAY n <start_ms>      | ERR PLAY n <why>
 #   STOP              -> OK STOP
 #   STATUS            -> STATUS n <pos_ms> <state> <length_ms>
 #   (state as SHOW_TIME: 0 stopped, 1 playing, 3 ended)
 #   anything else     -> ERR ?
 # <why> is nofile, format, range or busy. When a track ends the player also
-# sends "ENDED n" unasked.
+# sends "ENDED n" unasked. <start_ms> is how long after OK PLAY the track's
+# first sample comes out: the I2S DMA buffer is full of silence when it
+# starts, so the first data waits behind it (85 ms at 48 kHz, 93 at 44.1;
+# the soak test measured the position starting 86 / 93 ms after PLAY).
+# The box holds its position at from_ms until then.
+#
+# Watchdog: while it plays, the box asks STATUS every 500 ms. If no command
+# comes for LINK_TIMEOUT_MS (a pulled wire, a hung box) the player stops on
+# its own: the box has stopped the show by then (it gives up after two
+# missed polls), and its STOP may never have arrived.
 #
 # The position is what has gone into I2S minus what is still buffered, so
 # it is only as good as that estimate (a few ms); the nRF uses the LTC it
@@ -24,7 +33,7 @@
 import time
 
 APP_NAME = "audio-player"
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.2.4"
 
 STATE_STOPPED = 0
 STATE_PLAYING = 1
@@ -32,6 +41,7 @@ STATE_ENDED = 3
 
 CHUNK_BYTES = 4096            # ~21 ms of 48 kHz stereo per I2S write
 I2S_BUFFER_BYTES = 16384      # DMA buffer: ~85 ms at 48 kHz
+LINK_TIMEOUT_MS = 2000        # playing with no command for this long: stop
 
 
 class WavError(Exception):
@@ -121,6 +131,10 @@ class AudioPlayer:
 
     def bytes_per_ms(self):
         return self.rate * 4 / 1000
+
+    def start_delay_ms(self):
+        """From play() to the first sample out: the DMA buffer's length."""
+        return self.buffer_bytes * 1000 // (self.rate * 4)
 
     def load(self, track):
         """Check a track; length in ms. Refused while playing."""
@@ -228,6 +242,7 @@ class LineProtocol:
         self.player = player
         self.tracks = tracks        # tracks() -> list of track numbers
         self.pending = b""
+        self.heard_ms = player.clock()  # when the last real command came
 
     def feed(self, data):
         self.pending += data
@@ -236,10 +251,22 @@ class LineProtocol:
             line, self.pending = self.pending.split(b"\n", 1)
             line = line.strip()
             if line:
-                out.append(self.command(line.decode("ascii", "replace")))
+                reply = self.command(line.decode("ascii", "replace"))
+                if reply != "ERR ?":        # junk doesn't count as the box
+                    self.heard_ms = self.player.clock()
+                out.append(reply)
         if len(self.pending) > 200:
             self.pending = b""          # no line that long is valid
         return out
+
+    def watchdog(self):
+        """Stop a playing track if the box has been silent for
+        LINK_TIMEOUT_MS. True if it just did."""
+        p = self.player
+        if p.state == STATE_PLAYING and p.diff(p.clock(), self.heard_ms) > LINK_TIMEOUT_MS:
+            p.stop()
+            return True
+        return False
 
     def command(self, line):
         words = line.split()
@@ -265,7 +292,7 @@ class LineProtocol:
                 track, from_ms = int(words[1]), int(words[2])
                 try:
                     p.play(track, from_ms)
-                    return "OK PLAY %d" % track
+                    return "OK PLAY %d %d" % (track, p.start_delay_ms())
                 except WavError as e:
                     return "ERR PLAY %d %s" % (track, e.args[0] if e.args[0] in ("nofile", "format", "range") else "format")
         except ValueError:
@@ -291,15 +318,17 @@ class Board:
             except ImportError:
                 cfg = None
         self.cfg = cfg
-        self.root = "/sd"
+        self.root = None            # where the tracks are: "/sd", the flash, or none
         self.sd_error = None
+        self.flash_root = "/tracks"
 
     def get(self, name, default):
         return getattr(self.cfg, name, default)
 
     def mount_sd(self):
         """Mount the SD card at /sd. False (and sd_error says why) if there
-        is no card or it can't be read: the player then runs with no tracks
+        is no card or it can't be read: the player then plays tracks from
+        the flash (use_flash) if there are any, or runs with no tracks
         (LOAD answers nofile) until it is reset with a card in."""
         import os
         from machine import Pin, SDCard
@@ -307,10 +336,23 @@ class Board:
             sd = SDCard(slot=self.get("SD_SLOT", 2), sck=Pin(self.get("SD_SCK_PIN", 18)),
                         mosi=Pin(self.get("SD_MOSI_PIN", 23)), miso=Pin(self.get("SD_MISO_PIN", 19)),
                         cs=Pin(self.get("SD_CS_PIN", 5)))
-            os.mount(sd, self.root)
+            os.mount(sd, "/sd")
         except Exception as e:     # OSError with no card; ValueError for bad pins
             self.sd_error = repr(e)
+            self.use_flash()
             return False
+        self.root = "/sd"
+        return True
+
+    def use_flash(self):
+        """With no SD card: tracks from flash_root (/tracks) if it exists,
+        for bench tests with no card. True if it does."""
+        import os
+        try:
+            os.listdir(self.flash_root)
+        except OSError:
+            return False
+        self.root = self.flash_root
         return True
 
     def make_i2s(self, rate, ibuf=I2S_BUFFER_BYTES):
@@ -334,7 +376,7 @@ class Board:
 
     def tracks(self):
         import os
-        if self.sd_error is not None:
+        if self.root is None:
             return []
         try:
             return list_tracks(os.listdir, self.root)
@@ -342,7 +384,7 @@ class Board:
             return []
 
     def open_track(self, name):
-        if self.sd_error is not None:
+        if self.root is None:
             raise OSError("no SD card")
         return open(self.root + "/" + name, "rb")
 
@@ -435,7 +477,8 @@ def main():
     if board.mount_sd():
         sd_note = "tracks %s" % board.tracks()
     else:
-        sd_note = "no SD card (%s), running with no tracks" % board.sd_error
+        sd_note = "no SD card (%s), %s" % (board.sd_error, "tracks %s from %s" % (
+            board.tracks(), board.root) if board.root else "running with no tracks")
     player = AudioPlayer(board.open_track, board.make_i2s, mute=board.make_mute())
     proto = LineProtocol(player, board.tracks)
     uart = board.make_uart()
@@ -450,6 +493,8 @@ def main():
                     uart.write("\n" + reply + "\n")
             while player.events:
                 uart.write("\n" + player.events.pop(0) + "\n")
+            if proto.watchdog():
+                print("player: nothing from the box for %d ms, stopped" % LINK_TIMEOUT_MS)
             if not player.service():
                 time.sleep_ms(2)
         except Exception as e:

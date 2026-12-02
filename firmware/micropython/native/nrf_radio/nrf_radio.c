@@ -51,6 +51,11 @@
 static uint8_t tx_packet[NRF_RADIO_MAX_PAYLOAD + 1];
 static uint8_t rx_slots[NRF_RADIO_RX_SLOTS][NRF_RADIO_MAX_PAYLOAD + 1] __attribute__((aligned(4)));
 static int16_t rx_slot_rssi[NRF_RADIO_RX_SLOTS];
+// When each held packet arrived: RTC1 COUNTER (32768 Hz, 24 bits), the clock
+// behind time.ticks_us(). A packet can wait in the ring for tens of ms while
+// Python is busy, so time code must not take recv()'s return as its arrival.
+static uint32_t rx_slot_rtc[NRF_RADIO_RX_SLOTS];
+static uint32_t last_rx_rtc = 0;
 // Scratch receive buffer for noise_sample(): what lands there is never kept.
 static uint8_t scratch_packet[NRF_RADIO_MAX_PAYLOAD + 1];
 static volatile uint8_t rx_write = 0;
@@ -165,6 +170,7 @@ static void rx_take_packet(void) {
         stat_rx_bad_len++;
         return;
     }
+    rx_slot_rtc[slot] = NRF_RTC1->COUNTER;
     rx_slot_rssi[slot] = NRF_RADIO->EVENTS_RSSIEND ? -(int16_t)NRF_RADIO->RSSISAMPLE : NRF_RADIO_NO_RSSI;
     uint8_t next = (uint8_t)((slot + 1) % NRF_RADIO_RX_SLOTS);
     if (next == rx_read) {
@@ -381,6 +387,7 @@ static mp_obj_t nrf_radio_recv(size_t n_args, const mp_obj_t *args) {
         if (slot != rx_write) {
             __DMB();
             mp_obj_t packet = mp_obj_new_bytes(&rx_slots[slot][1], rx_slots[slot][0]);
+            last_rx_rtc = rx_slot_rtc[slot];
             if (rx_slot_rssi[slot] != NRF_RADIO_NO_RSSI) {
                 last_rssi_dbm = rx_slot_rssi[slot];
             }
@@ -396,6 +403,15 @@ static mp_obj_t nrf_radio_recv(size_t n_args, const mp_obj_t *args) {
     }
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(nrf_radio_recv_obj, 0, 1, nrf_radio_recv);
+
+// Microseconds since the packet recv() last returned came off the air (its
+// END, plus interrupt latency), measured now. Time code subtracts it from
+// time.ticks_us() to get the real arrival. 30.5 us steps; wraps after 512 s.
+static mp_obj_t nrf_radio_rx_age_us(void) {
+    uint32_t ticks = (NRF_RTC1->COUNTER - last_rx_rtc) & 0xFFFFFFu;
+    return mp_obj_new_int_from_uint((uint32_t)(((uint64_t)ticks * 15625u) >> 9));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(nrf_radio_rx_age_us_obj, nrf_radio_rx_age_us);
 
 static mp_obj_t nrf_radio_last_rssi(void) {
     return mp_obj_new_int(last_rssi_dbm);
@@ -641,6 +657,7 @@ static const mp_rom_map_elem_t nrf_radio_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_send), MP_ROM_PTR(&nrf_radio_send_obj) },
     { MP_ROM_QSTR(MP_QSTR_recv), MP_ROM_PTR(&nrf_radio_recv_obj) },
     { MP_ROM_QSTR(MP_QSTR_last_rssi), MP_ROM_PTR(&nrf_radio_last_rssi_obj) },
+    { MP_ROM_QSTR(MP_QSTR_rx_age_us), MP_ROM_PTR(&nrf_radio_rx_age_us_obj) },
     { MP_ROM_QSTR(MP_QSTR_stats), MP_ROM_PTR(&nrf_radio_stats_obj) },
     { MP_ROM_QSTR(MP_QSTR_clear_stats), MP_ROM_PTR(&nrf_radio_clear_stats_obj) },
     { MP_ROM_QSTR(MP_QSTR_channel), MP_ROM_PTR(&nrf_radio_channel_obj) },

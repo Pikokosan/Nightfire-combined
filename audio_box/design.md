@@ -338,7 +338,9 @@ but loses that check.
    PCM5102A in 4 KB writes (~21 ms) with a 16 KB DMA buffer (~85 ms), so a
    command waits at most one write. UART line protocol to the nRF (115200
    baud): `PING` → `PONG audio-player 0.1.0`; `LIST` → `TRACKS 7,8`;
-   `LOAD n` → `OK LOAD n length_ms`; `PLAY n from_ms` → `OK PLAY n`
+   `LOAD n` → `OK LOAD n length_ms`; `PLAY n from_ms` → `OK PLAY n start_ms`
+   (start_ms: the first sample comes out that long after, a DMA buffer
+   of silence; the box holds from_ms until then)
    (restarting while playing is a jump); `STOP` → `OK STOP`; `STATUS` →
    `STATUS n pos_ms state length_ms`; failures `ERR LOAD|PLAY n
    nofile|format|range|busy`, anything else `ERR ?`; `ENDED n` unasked at

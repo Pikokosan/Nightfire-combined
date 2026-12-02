@@ -182,14 +182,14 @@ class CommandTests(PlayerTest):
         self.assertEqual(self.ask("PLAY 7 3000"), "ERR PLAY 7 range")
         self.assertEqual(self.ask("PLAY 3 0"), "ERR PLAY 3 nofile")
         self.assertEqual(self.ask("PLAY 10 0"), "ERR PLAY 10 format")
-        self.assertEqual(self.ask("PLAY 7 0"), "OK PLAY 7")
+        self.assertEqual(self.ask("PLAY 7 0"), "OK PLAY 7 85")
         self.assertEqual(self.ask("LOAD 8"), "ERR LOAD 8 busy")
 
 
 class PlaybackTests(PlayerTest):
     def test_output_is_the_track_from_the_start(self):
         rate, data = self.data_of("007.wav")
-        self.assertEqual(self.ask("PLAY 7 0"), "OK PLAY 7")
+        self.assertEqual(self.ask("PLAY 7 0"), "OK PLAY 7 85")
         self.run_ms(1000)
         out = FakeI2S.instances[-1].out
         self.assertGreater(len(out), 150000)
@@ -198,7 +198,7 @@ class PlaybackTests(PlayerTest):
 
     def test_play_from_seeks_and_the_ltc_agrees(self):
         rate, data = self.data_of("007.wav")
-        self.assertEqual(self.ask("PLAY 7 1500"), "OK PLAY 7")
+        self.assertEqual(self.ask("PLAY 7 1500"), "OK PLAY 7 85")
         self.run_ms(800)
         out = bytes(FakeI2S.instances[-1].out)
         skip = 1500 * 48 * 4
@@ -255,13 +255,53 @@ class PlaybackTests(PlayerTest):
     def test_play_again_jumps(self):
         self.ask("PLAY 7 0")
         self.run_ms(500)
-        self.assertEqual(self.ask("PLAY 7 2000"), "OK PLAY 7")
+        self.assertEqual(self.ask("PLAY 7 2000"), "OK PLAY 7 85")
         jumped = CLOCK["ms"]
         self.assertTrue(FakeI2S.instances[0].closed)
         self.run_ms(300)
         # The DAC starts on the new data at once.
         self.assertAlmostEqual(self.true_position_ms(), 2000 + CLOCK["ms"] - jumped, delta=2)
         self.assertAlmostEqual(self.player.position_ms(), self.true_position_ms(), delta=25)
+
+    def run_with_watchdog(self, ms, poll=None, every=500):
+        """The firmware's loop: service() and watchdog(), sending `poll`
+        (a line, as the box would) every `every` ms. The ms the watchdog
+        stopped the track, or None."""
+        end = CLOCK["ms"] + ms
+        next_poll = CLOCK["ms"] + every
+        while CLOCK["ms"] < end:
+            if poll is not None and CLOCK["ms"] >= next_poll:
+                next_poll += every
+                self.proto.feed(poll)
+            if self.proto.watchdog():
+                return CLOCK["ms"]
+            if not self.player.service():
+                advance(1)
+        return None
+
+    def test_watchdog_quiet_while_the_box_polls(self):
+        self.ask("PLAY 7 0")
+        self.assertIsNone(self.run_with_watchdog(2800, poll=b"\nSTATUS\n"))
+        self.assertEqual(self.player.state, pm.STATE_PLAYING)
+
+    def test_watchdog_stops_when_the_box_goes_silent(self):
+        # A pulled wire or a hung box: the box's polls stop.
+        self.ask("PLAY 7 0")
+        heard = CLOCK["ms"] + 500                           # the one poll
+        self.run_with_watchdog(600, poll=b"\nSTATUS\n")
+        stopped = self.run_with_watchdog(3000)
+        self.assertIsNotNone(stopped)
+        self.assertAlmostEqual(stopped - heard, pm.LINK_TIMEOUT_MS, delta=25)
+        self.assertEqual(self.player.state, pm.STATE_STOPPED)
+        self.assertTrue(FakeI2S.instances[-1].closed)
+        self.assertEqual(self.mutes[-1], True)
+        self.assertFalse(self.proto.watchdog())             # once is enough
+        self.assertEqual(self.ask("PLAY 7 0"), "OK PLAY 7 85")  # and it plays again
+
+    def test_watchdog_not_fed_by_junk(self):
+        # Noise on a floating RX line isn't the box.
+        self.ask("PLAY 7 0")
+        self.assertIsNotNone(self.run_with_watchdog(2800, poll=b"\x02\xe0@j.\n"))
 
     def test_44k1(self):
         self.ask("PLAY 8 0")
@@ -275,11 +315,26 @@ class BoardTests(unittest.TestCase):
     def test_no_sd_card_means_no_tracks(self):
         board = pm.Board(cfg=object())
         board.sd_error = "OSError(116)"
+        board.flash_root = os.path.join(tempfile.mkdtemp(prefix="noflash-"), "tracks")
+        self.assertFalse(board.use_flash())
         self.assertEqual(board.tracks(), [])
         player = pm.AudioPlayer(board.open_track, lambda rate: None, clock=lambda: 0, diff=lambda a, b: a - b)
         proto = pm.LineProtocol(player, board.tracks)
         self.assertEqual(proto.feed(b"LIST\nLOAD 7\nPLAY 7 0\nSTATUS\n"),
                          ["TRACKS ", "ERR LOAD 7 nofile", "ERR PLAY 7 nofile", "STATUS 0 0 0 0"])
+
+    def test_no_sd_card_plays_tracks_from_flash(self):
+        # A /tracks folder on the flash stands in for the card (bench tests).
+        board = pm.Board(cfg=object())
+        board.sd_error = "OSError(116)"
+        board.flash_root = tempfile.mkdtemp(prefix="flash-")
+        write_track(os.path.join(board.flash_root, "007.wav"), seconds=0.1)
+        self.assertTrue(board.use_flash())
+        self.assertEqual(board.tracks(), [7])
+        player = pm.AudioPlayer(board.open_track, lambda rate: None, clock=lambda: 0, diff=lambda a, b: a - b)
+        proto = pm.LineProtocol(player, board.tracks)
+        self.assertEqual(proto.feed(b"LIST\nLOAD 7\n"), ["TRACKS 7", "OK LOAD 7 100"])
+        player.close()
 
     def test_tone_is_whole_cycles(self):
         for rate in (48000, 44100):

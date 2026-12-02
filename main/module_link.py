@@ -67,6 +67,21 @@ def link_decode_nfcp(payload, offset):
     return _link_nfcp_decoder._decode(body[1:length + 1])
 
 
+# Images from 2026-12-01 report how long a packet waited in the driver's
+# receive ring before recv() returned it; older ones return it at once.
+_link_rx_age_us = getattr(nrf_radio, "rx_age_us", None)
+
+
+def link_arrival_us():
+    """ticks_us() when the packet recv() last returned came off the air.
+    With background receive it may have waited in the ring while the loop
+    was busy (a cue firing, the LCD), and time code must not see it fresh."""
+    now = time.ticks_us()
+    if _link_rx_age_us is None:
+        return now
+    return time.ticks_add(now, -_link_rx_age_us())
+
+
 def ticks_rand(limit):
     if limit <= 0:
         return 0
@@ -395,7 +410,7 @@ class ModuleLink:
 
         The cheap checks come first, so a frame we've already heard costs a
         handful of calls instead of a full NFCP parse."""
-        rx_us = time.ticks_us()     # arrival anchor for time code
+        rx_us = link_arrival_us()   # arrival anchor for time code
         if len(payload) < MESH_HEADER_LEN + 2:
             return
         ids = self.ids()

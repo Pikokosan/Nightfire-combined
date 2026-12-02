@@ -17,6 +17,10 @@ SHOW_TIME messages sent is read over its USB port at the end (this stops
 its program for a moment and restarts it).
 
 Run: py -3 scripts/bench/test_audio_box_bench.py --port COM12 --box-port COM18
+
+With the real player (the box's PLAYER = "uart"), name a track the player
+has and its length: --track 7 --track-ms 40000 (at least 30 s: the play
+with status reads runs about 27 s).
 """
 import argparse
 import os
@@ -32,7 +36,7 @@ import bridge_radio  # noqa: E402
 import nfcp  # noqa: E402
 
 TRACK = 7
-TRACK_MS = 600000      # audio_box/configs/audio_box.py FAKE_TRACK_MS
+TRACK_MS = 600000      # audio_box/configs/audio_box.py FAKE_TRACK_MS (--track, --track-ms)
 HEARTBEAT_S = 0.3
 CTRL_C, CTRL_D, CRLF = bytes((3,)), bytes((4,)), bytes((13, 10))
 
@@ -149,11 +153,15 @@ def status(bridge, uid):
 
 
 def main():
+    global TRACK, TRACK_MS
     args = argparse.ArgumentParser()
     args.add_argument("--port", default="COM12")
     args.add_argument("--box-port", help="the box's own USB port, to read its SHOW_TIME counter")
     args.add_argument("--play-s", type=float, default=20.0, help="how long to read status while playing")
+    args.add_argument("--track", type=int, default=TRACK, help="track to play (default: the fake clock's 7)")
+    args.add_argument("--track-ms", type=int, default=TRACK_MS, help="its length in ms (fake clock: 600000)")
     options = args.parse_args()
+    TRACK, TRACK_MS = options.track, options.track_ms
     master = nfcp.NFCP(1)
 
     with serial.Serial(options.port, 115200, timeout=0.02, write_timeout=2) as port:
@@ -187,7 +195,7 @@ def main():
         while d:
             fields.append(d[1:1 + d[0]].decode("utf-8", "replace"))
             d = d[1 + d[0]:]
-        check("box INFO", fields[:2] == ["audio-box", "0.2.2"], " | ".join(fields[:4]))
+        check("box INFO", fields[:2] == ["audio-box", "0.2.5"], " | ".join(fields[:4]))
 
         check("DISARM acked", ack(bridge, uid, master.build_disarm_unique(uid), nfcp.CMD_DISARM) == ("ACK", 0))
         pkt = bridge.request(uid, master.build_output_status_request(uid), nfcp.CMD_OUTPUT_STATUS_RSP)

@@ -17,14 +17,148 @@ run).
 | Part | Version | Note |
 |---|---|---|
 | Bridge | usb-master-0.4.7 | Chase START and audio box commands (audio box sync). On the COM12 bridge since 2026-11-24 (installed over USB, permanent; backup in `dist/bridge_backup_20261124_131832`). |
-| Field | field-module 0.3.6 | Dead `loop_once()` removed. On COM16 since 2026-11-25 (backup of 0.3.5 in `dist/field_backup_COM16_20261125`). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
-| Dummy | nrf-dummy 0.2.6 | Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
-| Audio box | audio-box 0.2.2 | Fake clock or the ESP32 player (`PLAYER = "uart"`); follows the player's clock (0.2.1); survives junk on the UART (0.2.2). COM18 runs 0.2.2 with `PLAYER = "uart"`, wired to the S3 on COM3 (2026-12-01). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
-| Audio player | audio-player 0.2.1 | ESP32 or ESP32-S3 + PCM5102A. On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0), no DAC or SD card yet; soak test passed 2026-11-28; driven by the box over the UART 2026-12-01. |
+| Field | field-module 0.3.7 | Time code anchored at radio arrival (0.3.7). On COM16 since 2026-12-02 (backup of 0.3.6 in `dist/field_backup_COM16_20261202`). Dead `loop_once()` removed (0.3.6). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
+| Dummy | nrf-dummy 0.2.7 | Time code anchored at radio arrival (0.2.7). Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
+| Audio box | audio-box 0.2.5 | Fake clock or the ESP32 player (`PLAYER = "uart"`); follows the player's clock (0.2.1); survives junk on the UART (0.2.2); stops the player when it starts (0.2.3); waits for the player's start delay (0.2.4); a gentler, better-timed follow (0.2.5). COM18 runs 0.2.5 with `PLAYER = "uart"`, wired to the S3 on COM3 (2026-12-01). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
+| Audio player | audio-player 0.2.4 | ESP32 or ESP32-S3 + PCM5102A; tracks from `/tracks` on the flash when there is no SD card (0.2.2); stops on its own after 2 s with no word from the box (0.2.3); says its start delay in `OK PLAY` (0.2.4). On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0), no DAC or SD card yet; soak test passed 2026-11-28; driven by the box over the UART, bench check from the bridge 19 of 19, 2026-12-01. |
 | App | 0.4.0 (build 4) | In its own repo, [nightfire-app](https://github.com/Pikokosan/nightfire-app), since 2026-11-25. App changes before then are below. |
-| nRF image | 2026-11-25 build | Background receive, three named images: Nightfire Radio (bridge), Nightfire Field (field modules, dummies), Nightfire Audio (audio box). On COM12 (radio), COM16 (field) and COM18 (audio) since 2026-11-25. The 2026-11-06 build is kept as a baseline. |
+| nRF image | 2026-12-01 build | `rx_age_us()` (2026-12-01). Background receive, three named images: Nightfire Radio (bridge), Nightfire Field (field modules, dummies), Nightfire Audio (audio box). The 2026-12-01 build is on COM16 (field) since 2026-12-02; COM12 (radio) and COM18 (audio) still have the 2026-11-25 build. The 2026-11-06 build is kept as a baseline. |
 
 ## Unreleased
+
+### Field 0.3.7, Dummy 0.2.7, nRF image 2026-12-01 — time code anchored at radio arrival
+- **Fixed:** chase-mode SHOW_TIME timing on the field module was spiky
+  since the background-receive image (on COM16 since 2026-11-25): single
+  messages +8 to +47 ms off, mostly when a cue fired, and 6-14 ms off after
+  every start and jump. The driver holds a packet that arrives while the
+  module's loop is busy (firing a cue, the LCD, a jump) until the next
+  `recv()`, and `module_link.receive()` stamped its arrival with
+  `ticks_us()` when Python got to it, so a held SHOW_TIME looked up to
+  tens of ms fresher than it was. The same late stamp went into the age
+  of the module's relayed copy.
+- **Added:** `nrf_radio.rx_age_us()`: how long ago the packet `recv()` last
+  returned came off the air (the RADIO interrupt notes RTC1, the clock
+  behind `ticks_us()`, for each held packet). `module_link.receive()` now
+  anchors time code at `ticks_us() - rx_age_us()`; on older images it
+  falls back to `ticks_us()`. Unit test
+  `scripts/tests/test_module_link_arrival.py`.
+- **Note:** all three images rebuilt (Radio, Field, Audio; same filesystem
+  layout).
+- **Installed (2026-12-02):** COM16: the Field image and field 0.3.7
+  (backup of 0.3.6 in `dist/field_backup_COM16_20261202`). COM12 and COM18
+  keep the 2026-11-25 image.
+- **On hardware (2026-12-02):** the follow test, 10 shows, the box (0.2.5)
+  on the real player, COM16 armed with no igniters: 126 of 128 (117
+  before). SHOW_TIME error median -1 ms, 5-95% -3 to +1 (was -8 to +11),
+  worst -7/+15 (was +39); cues at most 6 ms past their own time. Messages
+  handled 20-46 ms after arrival no longer show as errors. The two
+  failures: show 8, one message +15 ms (age and handling normal, so not
+  the late stamp; cause not found), then -7 and -5 as the module
+  corrected; show 10 was cut short when the test was stopped and the
+  module disarmed mid-show (the ARM key read off ARM after it), so "stops
+  on the box's stop" could not happen.
+
+### Audio box 0.2.5 — a smoother follow
+- **Changed:** the player reads its position when it answers, about 12 ms
+  after the poll (`PLAYER_READ_MS`); the box may read the answer up to
+  50 ms later, so the middle of the round trip was a poor guess (+-20 ms
+  on the bench). Each STATUS now corrects 1/8 of the difference, not
+  1/4 (`PLAYER_FOLLOW_GAIN`): real clocks drift tens of ppm, so little
+  is lost (steady lag 8 ms at 2000 ppm, under 2 ms at 400).
+- **On hardware (2026-12-01):** the box's real loop playing from the
+  bridge: every SHOW_TIME steps within 3 ms of its clock (was 6). The
+  follow test, 10 shows: 117 of 128; most messages within +-2-3 ms of
+  the module's clock, but the module's lock after each start and jump
+  is 6-14 ms off, and single messages spike +8 to +39 ms, mostly when a
+  cue fires. Neither comes from the follow.
+- **A/B (2026-12-01):** the same box on the fake clock, no player: also
+  117 of 128, the same lock errors and spikes (5-95% -7 to +12 ms, max
+  +47). Not the player, then: on 2026-11-24 the fake clock had none
+  past +-2 ms. New since then: the 2026-11-25 nRF image, on which the
+  field module relays SHOW_TIME (`e9434e1`), and field 0.3.6. Relaying
+  looked the likely cause; it was the late arrival stamp (field 0.3.7
+  above).
+- **Tests:** `test_realistic_clocks_over_80_s` (+-400 ppm); the slow box
+  loop test checks the box's mean offset (now under 5 ms; 8.4 with the
+  old follow) and that its position, sampled every 250 ms like
+  SHOW_TIME, steps within 3 ms; the 2000 ppm and 60 ms step tests'
+  limits follow from the gain.
+- **Installed:** COM18 audio-box 0.2.5.
+
+### Audio box 0.2.4, audio player 0.2.4 — a module follows the real player; the start delay
+- **On hardware (2026-12-01):** `test_audio_box_follow.py`, COM16
+  (field-module 0.3.6) armed with no igniters, 10 shows. On box/player
+  0.2.3: 116 of 128. Every play started 85 ms ahead of the audio: the
+  player's first sample comes out a DMA buffer (85 ms of silence) after
+  PLAY, but the box ran from PLAY and slewed back; the module locked
+  onto the early position (SHOW_TIME +2 to +27 ms off its clock, worst
+  49).
+- **Fixed:** the player answers `OK PLAY n start_ms` (85 at 48 kHz, 93
+  at 44.1); the box holds from_ms until then and sends the first
+  SHOW_TIME then (`UartPlayer.start_wait_ms`; the fake clock says 0).
+  An older player's `OK PLAY n` means no delay.
+- **After (0.2.4):** 117 of 128. Every cue a steady ~85 ms after the
+  box's PLAY print, so with the audio. SHOW_TIME error median -1 ms,
+  5-95% -7 to +11 (the fake clock: within +-1), one 10-37 ms outlier
+  per play about 2 s after each PLAY; still over the 5 ms check.
+  Traced on the box: the positions it sends step within 6 ms; the
+  STATUS round trip (12-57 ms) makes each poll's offset +-20 ms noise,
+  moving the box up to 5 ms. The outliers' cause is not found yet.
+- **Bench check:** 18 of 19 with the module on the network: "SHOW_TIME
+  on air" counts its relays (19.7 frames/s over idle); the box sent 83
+  in 34 s, as before.
+- **Tests:** the link tests' fake I2S starts full of silence, as the
+  S3 does; a test that the box holds from_ms and then matches the DAC
+  with nothing to correct; four expectations moved by the start delay.
+- **Installed:** COM18 audio-box 0.2.4, COM3 audio-player 0.2.4.
+
+### Audio player 0.2.3 — stops on its own when the box goes silent
+- **Added:** a watchdog. While playing, the box asks STATUS every 500 ms;
+  with no command for 2 s (`LINK_TIMEOUT_MS`) the player stops and says
+  so on its console. Junk lines (`ERR ?`) don't count as the box. This
+  covers a pulled UART wire or a hung box, where the box's STOP never
+  arrives.
+- **On hardware (2026-12-01):** the box hung mid-play (Ctrl-C, so no
+  polls and no STOP): the player stopped 1.85 s later; LOAD worked once
+  the box was back. The bench check passes on 0.2.3 (19 of 19). Not
+  tried with a real wire pulled.
+- **Tests:** three on the player (quiet while polled, stops 2 s after
+  the last poll, not fed by junk); a cut-wire link test; the fake player
+  in the link tests runs the watchdog, and the whole-track and 80 s
+  slow-box-loop tests check it never fires.
+- **Installed:** COM3 runs audio-player 0.2.3.
+
+### Audio box 0.2.3 — fault tests mid-play; the box stops the player when it starts
+- **On hardware (2026-12-01):** faults 4.7 s into a play from the bridge.
+  The player stalling (Ctrl-C at its REPL) or the S3 hard-reset: the box
+  stops in 1.5-1.6 s ("player fault: not answering") and SHOW_TIME says
+  stopped; LOAD works once the player is back. The box reset: up again
+  and reporting stopped in 2.4 s, but the player played on and refused
+  LOAD as busy until the track ended.
+- **Fixed (0.2.3):** the box sends STOP to the player when it starts.
+  After a box reset LOAD works at once; the stall and reset cases and
+  the bench check (19 of 19) pass again on 0.2.3.
+- **Open then:** a pulled UART wire: the box stops, but its STOP may not
+  reach the player (the player's watchdog, 0.2.3 above, covers it).
+- **Tests:** `test_box_restart_stops_the_player` (fails on 0.2.2).
+- **Installed:** COM18 runs audio-box 0.2.3.
+
+### Audio player 0.2.2 — bench check from the bridge through to the player
+- **Added:** with no SD card the player plays tracks from a `/tracks`
+  folder on its flash, if there is one (bench tests before the card is
+  wired). It says so at boot: `no SD card (...), tracks [7] from /tracks`.
+- **Bench script:** `test_audio_box_bench.py` takes `--track` and
+  `--track-ms`, for a real track (it assumed the fake clock's 10 min
+  track 7).
+- **On hardware (2026-12-01):** `--port COM12 --box-port COM18 --track 7
+  --track-ms 40000`, 19 of 19: bridge, radio, box, UART, player (a 40 s
+  track from the S3's flash). Status within 242 ms of the PC clock,
+  SHOW_TIME 11.4 frames/s over idle, the end, STOP, quiet after. The
+  script's "box clock vs PC" read -13,079 ppm over the first 10 s; that
+  is the box settling from 85 ms ahead of the player, plus round-trip
+  noise, not a clock error.
+- **Tests:** the flash fallback (`test_audio_player.py`, 17 tests).
+- **Installed:** COM3 runs audio-player 0.2.2 with `/tracks/007.wav`.
 
 ## 2026-12-01
 

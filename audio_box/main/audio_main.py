@@ -37,7 +37,7 @@ except Exception:
 
 
 APP_FIRMWARE_NAME = "audio-box"
-APP_FIRMWARE_VERSION = "0.2.2"
+APP_FIRMWARE_VERSION = "0.2.5"
 
 DEFAULT_NETWORK_ID = 0x04D2
 DEFAULT_GROUP_ID = 0x0001
@@ -173,6 +173,9 @@ class FakePlayer:
 
     def position_ms(self):
         return self.base_ms + self.played_us // 1000
+
+    def start_wait_ms(self):
+        return 0                  # the fake clock starts at once
 
     def load(self, track):
         length = self.length_of(track)
@@ -359,7 +362,9 @@ class AudioBox:
                 return
             print("AUDIO play track=%d from=%d length=%d" % (track, from_ms, player.length_ms))
             self.tail = 0
-            self.send_now()
+            # The first SHOW_TIME when the audio starts (a real player's
+            # buffer delay), so modules lock onto the sound, not the command.
+            self.next_show_ms = time.ticks_add(time.ticks_ms(), player.start_wait_ms())
             link.ack(pkt, cmd)
 
 

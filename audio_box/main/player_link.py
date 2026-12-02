@@ -6,10 +6,15 @@
 # (step 4, native capture), the position runs on the box's own clock from
 # the moment the player confirms PLAY and follows the player's STATUS, asked
 # every POLL_MS. The player's sample clock need not match the box's (two
-# crystals, tens of ppm apart), so each STATUS corrects a quarter
-# of the difference (FOLLOW_GAIN), taken at the middle of the poll's round
-# trip. The correction is slewed in, at most 1/SLEW of real time, so the
-# position never jumps or runs backwards. It also checks:
+# crystals, tens of ppm apart), so each STATUS corrects an eighth of the
+# difference (FOLLOW_GAIN): gentle, because each reading is noisy (below)
+# and the drift it follows is tiny. The player reads its position when it
+# answers, about READ_MS after the poll goes out (it finishes the I2S
+# write it is in, up to ~21 ms); the box may read the answer up to 50 ms
+# later (it waits in recv()), so the middle of the round trip would be a
+# poor guess (bench: +-20 ms). The correction is slewed in, at most 1/SLEW
+# of real time, so the position never jumps or runs backwards. It also
+# checks:
 # - the player reports the track ended (or sends ENDED): the track ends;
 # - the player reports it stopped, or its position is more than DRIFT_MS
 #   from the box's, or it misses MISS_LIMIT polls: the box stops (fail-stop:
@@ -27,7 +32,8 @@ PLAYER_REPLY_MS = 80
 PLAYER_POLL_MS = 500
 PLAYER_MISS_LIMIT = 2
 PLAYER_DRIFT_MS = 150
-PLAYER_FOLLOW_GAIN = 4          # correct 1/4 of the difference per STATUS
+PLAYER_FOLLOW_GAIN = 8          # correct 1/8 of the difference per STATUS
+PLAYER_READ_MS = 12             # the player reads its position ~this long after a poll
 PLAYER_DEADBAND_MS = 2          # smaller differences are left alone
 PLAYER_SLEW = 10                # correct at most 1 ms per 10 ms of real time
 
@@ -52,6 +58,11 @@ class UartPlayer:
         self.player_pos = None      # last position the player reported
         self.player_off = None      # its last difference from the box's, ms
         self.trim_us = 0            # correction still to slew in
+        # The box starts with nothing playing, so the player must not be
+        # either: after the box resets mid-show the player would play on
+        # (no SHOW_TIME, so the modules stop) and refuse LOAD as busy until
+        # the track ended. Its "OK STOP" is read and ignored later.
+        self.send("STOP")
 
     # --- UART -------------------------------------------------------------
     def send(self, line):
@@ -143,11 +154,17 @@ class UartPlayer:
             return NACK_INTERNAL_ERROR
         if reply.startswith("ERR"):
             return NACK_INVALID_VALUE
-        # The player starts the DAC right after it answers: position from_ms now.
+        # The player's first sample comes out start_ms after it answers
+        # ("OK PLAY n start_ms"; older players say no delay): the position
+        # holds at from_ms until then, and SHOW_TIME starts then too
+        # (start_wait_ms). Without it the box ran ~85 ms ahead after every
+        # PLAY, and modules locked onto that.
+        words = reply.split()
+        delay_ms = int(words[3]) if len(words) >= 4 and words[3].isdigit() else 0
         self.track = track
         self.length_ms = length
         self.base_ms = from_ms
-        self.played_us = 0
+        self.played_us = -delay_ms * 1000
         self.last_us = time.ticks_us()
         self.state = SHOW_PLAYING
         self.fault = None
@@ -187,7 +204,13 @@ class UartPlayer:
         return was == SHOW_PLAYING and self.state != SHOW_PLAYING
 
     def position_ms(self):
-        return self.base_ms + self.played_us // 1000
+        return self.base_ms + (self.played_us if self.played_us > 0 else 0) // 1000
+
+    def start_wait_ms(self):
+        """Ms until the audio starts after a PLAY (0 once it has)."""
+        if self.state != SHOW_PLAYING or self.played_us >= 0:
+            return 0
+        return (-self.played_us + 999) // 1000
 
     # --- internals ---------------------------------------------------------
     def step(self, now_us):
@@ -243,11 +266,14 @@ class UartPlayer:
             self.halt("player stopped")
         else:
             # The box's position now (position_ms() is as of the last step),
-            # then back to the middle of the round trip: when the player
-            # most likely read its position.
-            mine = self.position_ms() + time.ticks_diff(time.ticks_us(), self.last_us) // 1000
+            # then back to when the player most likely read its own.
+            played = self.played_us + time.ticks_diff(time.ticks_us(), self.last_us)
+            mine = self.base_ms + (played if played > 0 else 0) // 1000
             if sent_ms is not None:
-                mine -= time.ticks_diff(time.ticks_ms(), sent_ms) // 2
+                # Back to when the player read it: READ_MS after the poll,
+                # or the middle of a round trip too short for that.
+                rtt = time.ticks_diff(time.ticks_ms(), sent_ms)
+                mine -= rtt - PLAYER_READ_MS if rtt > 2 * PLAYER_READ_MS else rtt // 2
             off = pos - mine
             self.player_off = off
             if off > PLAYER_DRIFT_MS or off < -PLAYER_DRIFT_MS:

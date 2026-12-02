@@ -65,6 +65,12 @@ unchanged.
   packet that is already on the air finish (at most about 2 ms), keeps it,
   then transmits.
 - `last_rssi()` is the RSSI of the last packet `recv()` returned, as before.
+- `rx_age_us()` (2026-12-01 build and later) is how many microseconds ago
+  the packet `recv()` last returned came off the air, measured when you
+  call it (RTC1, 30.5 us steps). A packet can wait in the ring for tens of
+  ms while Python is busy, so time code (SHOW_TIME, TIME_SYNC,
+  SCRIPT_START) takes `time.ticks_us() - rx_age_us()` as its arrival, not
+  the moment `recv()` returned (`main/module_link.py`, `link_arrival_us`).
 
 Older builds enable the receiver only inside `recv()` and turn it off on
 return, so a board is deaf whenever Python is doing anything else.

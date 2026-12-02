@@ -20,9 +20,10 @@ Where the work stands, the bench, and the parts to order before going on:
 - Step 4 (a real player): the player is an ESP32 (or ESP32-S3) with a
   PCM5102A DAC. The LTC reference encoder, decoder and test-track
   generator, the player firmware and the box's player driver (audio-box
-  0.2.2, `PLAYER = "uart"`) are done. The player (audio-player 0.2.1) runs
+  0.2.5, `PLAYER = "uart"`) are done. The player (audio-player 0.2.4) runs
   on an ESP32-S3 and plays through its I2S, driven by the box over the
-  UART; no DAC or SD card yet. The
+  UART; the bench check passes from the bridge through to it (19 of 19).
+  No DAC or SD card yet. The
   nRF's LTC capture is next.
 
 ## Layout
@@ -106,8 +107,14 @@ first), then copy tracks to the SD card as `001.wav` ... `999.wav`:
     powershell -ExecutionPolicy Bypass -File scripts\install\upload_audio_player.ps1 -Port COM7
     powershell -ExecutionPolicy Bypass -File scripts\install\upload_audio_player.ps1 -Port COM3 -Board esp32s3
 
-At boot it prints its version, the board and the tracks it found (or
-`no SD card`: it then runs with no tracks). To check the hardware, stop it
+While it plays, the box asks for its status every 500 ms; if the player
+hears nothing from the box for 2 s (a pulled wire, a hung box) it stops
+the track on its own.
+
+At boot it prints its version, the board and the tracks it found. With
+no SD card it plays tracks from a `/tracks` folder on its flash if there
+is one (for bench tests; `soak_test.py`'s `make_track` can write one),
+otherwise it runs with no tracks. To check the hardware, stop it
 at the REPL (Ctrl-C) and run `import player_main; player_main.selftest()`:
 SD card, UART, and I2S at 48 and 44.1 kHz with a 1 kHz tone on both
 channels, timing the writes for a rough check of the sample rate.
