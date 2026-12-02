@@ -26,7 +26,9 @@ run).
 
 ## Unreleased
 
-### Field 0.3.7, Dummy 0.2.7, nRF image 2026-12-01 — time code anchored at radio arrival
+## 2026-12-02
+
+### Field 0.3.7, Dummy 0.2.7, nRF image 2026-12-01 — time code anchored at radio arrival — `72cead9`
 - **Fixed:** chase-mode SHOW_TIME timing on the field module was spiky
   since the background-receive image (on COM16 since 2026-11-25): single
   messages +8 to +47 ms off, mostly when a cue fired, and 6-14 ms off after
@@ -58,7 +60,7 @@ run).
   module disarmed mid-show (the ARM key read off ARM after it), so "stops
   on the box's stop" could not happen.
 
-### Audio box 0.2.5 — a smoother follow
+### Audio box 0.2.5 — a smoother follow — `72cead9`
 - **Changed:** the player reads its position when it answers, about 12 ms
   after the poll (`PLAYER_READ_MS`); the box may read the answer up to
   50 ms later, so the middle of the round trip was a poor guess (+-20 ms
@@ -85,7 +87,7 @@ run).
   limits follow from the gain.
 - **Installed:** COM18 audio-box 0.2.5.
 
-### Audio box 0.2.4, audio player 0.2.4 — a module follows the real player; the start delay
+### Audio box 0.2.4, audio player 0.2.4 — a module follows the real player; the start delay — `72cead9`
 - **On hardware (2026-12-01):** `test_audio_box_follow.py`, COM16
   (field-module 0.3.6) armed with no igniters, 10 shows. On box/player
   0.2.3: 116 of 128. Every play started 85 ms ahead of the audio: the
@@ -112,7 +114,7 @@ run).
   with nothing to correct; four expectations moved by the start delay.
 - **Installed:** COM18 audio-box 0.2.4, COM3 audio-player 0.2.4.
 
-### Audio player 0.2.3 — stops on its own when the box goes silent
+### Audio player 0.2.3 — stops on its own when the box goes silent — `72cead9`
 - **Added:** a watchdog. While playing, the box asks STATUS every 500 ms;
   with no command for 2 s (`LINK_TIMEOUT_MS`) the player stops and says
   so on its console. Junk lines (`ERR ?`) don't count as the box. This
@@ -128,7 +130,7 @@ run).
   slow-box-loop tests check it never fires.
 - **Installed:** COM3 runs audio-player 0.2.3.
 
-### Audio box 0.2.3 — fault tests mid-play; the box stops the player when it starts
+### Audio box 0.2.3 — fault tests mid-play; the box stops the player when it starts — `72cead9`
 - **On hardware (2026-12-01):** faults 4.7 s into a play from the bridge.
   The player stalling (Ctrl-C at its REPL) or the S3 hard-reset: the box
   stops in 1.5-1.6 s ("player fault: not answering") and SHOW_TIME says
@@ -143,7 +145,7 @@ run).
 - **Tests:** `test_box_restart_stops_the_player` (fails on 0.2.2).
 - **Installed:** COM18 runs audio-box 0.2.3.
 
-### Audio player 0.2.2 — bench check from the bridge through to the player
+### Audio player 0.2.2 — bench check from the bridge through to the player — `72cead9`
 - **Added:** with no SD card the player plays tracks from a `/tracks`
   folder on its flash, if there is one (bench tests before the card is
   wired). It says so at boot: `no SD card (...), tracks [7] from /tracks`.
