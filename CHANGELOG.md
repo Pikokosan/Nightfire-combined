@@ -704,7 +704,7 @@ run).
   `rx_dropped` was 0 (new image only; the old one has no such counter) and
   there were no CRC or length errors on either image. The bridge is left
   on the new image.
-- **Corrected (2026-12-02, `PENDING`):** this entry first gave 97% against 83% as the
+- **Corrected (2026-12-02, `c151c99`):** this entry first gave 97% against 83% as the
   share of packets taken in and said fewer deliveries need a retry. Neither
   follows from the numbers.
 
