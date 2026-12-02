@@ -690,18 +690,23 @@ run).
   2026-11-23, one session, 300 reliable pings per run (`reliable_ping_load.py`),
   new and old image alternating, bridge app usb-master-0.4.6 on both:
 
-  | Image | Retries (3 runs) | Median | p95 | Max | Radio packets the bridge took in per run |
+  | Image | Retries (3 runs) | Median | p95 | Max | Packets the bridge took in, since boot |
   |---|---|---|---|---|---|
-  | 2026-11-23 (background receive) | 1 of 900 (0.11%): 0, 0, 1 | 65 ms | 95-96 ms | 112-574 ms | 917-919 for 942-945 sent |
-  | 2026-11-06 | 4 of 900 (0.44%): 2, 1, 1 | 65 ms | 97-98 ms | 555-563 ms | 781-804 for 948-951 sent |
+  | 2026-11-23 (background receive) | 1 of 900: 0, 0, 1 | 65 ms | 95-96 ms | 112-574 ms | 917-919 (942-945 sent) |
+  | 2026-11-06 | 4 of 900: 2, 1, 1 | 65 ms | 97-98 ms | 555-563 ms | 781-804 (948-951 sent) |
 
-  The bridge takes in about 97% as many packets as it sends with the new
-  image against about 83% with the old: the module's reply copies that
-  used to land while the bridge was busy are now kept. Fewer of them are
-  lost, so fewer deliveries need a retry. The median is unchanged because
-  the first copy that does arrive answers the ping either way.
-  `rx_dropped` stayed 0 and no CRC or length errors on either image. The
-  bridge is left on the new image.
+  The bridge took in about 16% more packets with the new image, for about
+  as many sent. That fits hearing copies that used to arrive while it was
+  busy, but the counters run from boot, not only during the pings, and
+  received against sent is not a reception rate. The retries are too few
+  to show a difference (1 against 4 of 900, Fisher's exact p = 0.37), the
+  medians are equal and p95 is 1-3 ms lower. Not shown: fewer retries.
+  `rx_dropped` was 0 (new image only; the old one has no such counter) and
+  there were no CRC or length errors on either image. The bridge is left
+  on the new image.
+- **Corrected (2026-12-02, `PENDING`):** this entry first gave 97% against 83% as the
+  share of packets taken in and said fewer deliveries need a retry. Neither
+  follows from the numbers.
 
 ### Bridge usb-master-0.4.6 / usb-monitor-0.3.4 — `0913868`
 - **Changed:** NFCP frames are encoded and decoded in one place,
