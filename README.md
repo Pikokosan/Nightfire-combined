@@ -60,7 +60,8 @@ Get-ChildItem scripts\tests\test_*.py | ForEach-Object { py -3 $_.FullName }
 
 ## Notes
 
-- The shared command protocol is `main/nfcp.py`, and the bridge's frame
+- The shared command protocol is `main/nfcp.py`
+  ([NFCP_Protocol_Documentation.md](NFCP_Protocol_Documentation.md)), and the bridge's frame
   protocol is `main/bridge_radio.py`. The USB bridge uses the smaller
   `main/nfcp_frame.py` for NFCP frames; `scripts/tests/test_nfcp_frame.py`
   keeps it in step with `nfcp.py`. Don't duplicate packet logic elsewhere.
