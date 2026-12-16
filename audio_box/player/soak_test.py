@@ -83,7 +83,7 @@ def run(rate=48000, seconds=60, plays=3, track=901):
     stats = {"last_end": None, "max_gap": 0, "gaps_20ms": 0, "writes": 0}
     player = pm.AudioPlayer(lambda name: open(ROOT + "/" + name, "rb"),
                             lambda r: TimedI2S(board.make_i2s(r), stats), mute=board.make_mute())
-    proto = pm.LineProtocol(player, lambda: pm.list_tracks(os.listdir, ROOT))
+    proto = pm.LineProtocol(player, lambda: sorted(pm.index_tracks(os.listdir, ROOT)))
     uart = board.make_uart()
     print(proto.feed(b"PING\nLOAD %d\n" % track))
     gc.collect()

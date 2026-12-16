@@ -1,6 +1,6 @@
 # Installs the audio box player (audio_box/player/) on an ESP32 running stock
 # MicroPython: player_main.py, its pin config and a main.py that starts it.
-# Tracks go on the player's SD card by hand (NNN.wav, 16-bit stereo).
+# Tracks go on the player's SD card by hand (any .wav name, 16-bit stereo).
 # -Board esp32 (ESP32 DevKit) or esp32s3 (ESP32-S3 DevKitC-1) picks the pin
 # config; -ConfigPath overrides it.
 param(

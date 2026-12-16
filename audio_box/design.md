@@ -366,8 +366,10 @@ PCM5102A GND ----------------------+--------------------- nice!nano GND
    (`scripts/tests/test_ltc.py`).
 2. *Done (not on hardware): ESP32 player firmware*
    (`audio_box/player/player_main.py`, audio-player 0.1.0, stock
-   MicroPython on an ESP32 DevKit): tracks are `NNN.wav` (16-bit stereo,
-   44.1 or 48 kHz) on an SPI SD card, copied by hand. `machine.I2S` to the
+   MicroPython on an ESP32 DevKit): tracks are `.wav` files (16-bit stereo,
+   44.1 or 48 kHz; `001.wav` to `999.wav` are tracks 1 to 999, and since
+   0.3.0 any other name is track 1000 + CRC-32 of the lower-case name mod
+   64536, worked out the same way in the app) on an SPI SD card, copied by hand. `machine.I2S` to the
    PCM5102A in 4 KB writes (~21 ms) with a 16 KB DMA buffer (~85 ms), so a
    command waits at most one write. UART line protocol to the nRF (115200
    baud): `PING` → `PONG audio-player 0.1.0`; `LIST` → `TRACKS 7,8`;
@@ -376,7 +378,7 @@ PCM5102A GND ----------------------+--------------------- nice!nano GND
    of silence; the box holds from_ms until then)
    (restarting while playing is a jump); `STOP` → `OK STOP`; `STATUS` →
    `STATUS n pos_ms state length_ms`; failures `ERR LOAD|PLAY n
-   nofile|format|range|busy`, anything else `ERR ?`; `ENDED n` unasked at
+   nofile|format|range|busy|clash`, anything else `ERR ?`; `ENDED n` unasked at
    the end of a track. At the end the buffer is drained with silence so
    the last samples play; STOP and the end close I2S and mute the DAC
    (XSMT). The reported position (samples written minus the buffer) is

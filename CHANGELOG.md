@@ -20,11 +20,26 @@ run).
 | Field | field-module 0.3.7 | Time code anchored at radio arrival (0.3.7). On COM16 since 2026-12-02 (backup of 0.3.6 in `dist/field_backup_COM16_20261202`). Dead `loop_once()` removed (0.3.6). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
 | Dummy | nrf-dummy 0.2.7 | Time code anchored at radio arrival (0.2.7). Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
 | Audio box | audio-box 0.2.5 | Fake clock or the ESP32 player (`PLAYER = "uart"`); follows the player's clock (0.2.1); survives junk on the UART (0.2.2); stops the player when it starts (0.2.3); waits for the player's start delay (0.2.4); a gentler, better-timed follow (0.2.5). COM18 runs 0.2.5 with `PLAYER = "uart"`, wired to the S3 on COM3 (2026-12-01). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
-| Audio player | audio-player 0.2.4 | ESP32 or ESP32-S3 + PCM5102A; tracks from `/tracks` on the flash when there is no SD card (0.2.2); stops on its own after 2 s with no word from the box (0.2.3); says its start delay in `OK PLAY` (0.2.4). On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0), no DAC or SD card yet; soak test passed 2026-11-28; driven by the box over the UART, bench check from the bridge 19 of 19, 2026-12-01. |
+| Audio player | audio-player 0.3.0 | Any `.wav` name (0.3.0). ESP32 or ESP32-S3 + PCM5102A; tracks from `/tracks` on the flash when there is no SD card (0.2.2); stops on its own after 2 s with no word from the box (0.2.3); says its start delay in `OK PLAY` (0.2.4). On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0), no DAC or SD card yet; soak test passed 2026-11-28; driven by the box over the UART, bench check from the bridge 19 of 19, 2026-12-01. COM3 runs 0.3.0 since 2026-12-16. |
 | App | 0.4.0 (build 4) | In its own repo, [nightfire-app](https://github.com/Pikokosan/nightfire-app), since 2026-11-25. App changes before then are below. |
 | nRF image | 2026-12-01 build | `rx_age_us()` (2026-12-01). Background receive, three named images: Nightfire Radio (bridge), Nightfire Field (field modules, dummies), Nightfire Audio (audio box). The 2026-12-01 build is on COM16 (field) since 2026-12-02; COM12 (radio) and COM18 (audio) still have the 2026-11-25 build. The 2026-11-06 build is kept as a baseline. |
 
 ## Unreleased
+
+### Audio player 0.3.0 — tracks with any file name
+- **Added:** the player plays any `.wav` name, not only `001.wav` to
+  `999.wav`. The radio and the UART still carry a 16-bit track number:
+  other names have one worked out from the name (1000-65535, CRC-32), by
+  the same rule in the app (`nightfire-app`, `lib/scripts/show_audio.dart`).
+  The box, bridge and field modules pass any track number, so they are
+  unchanged.
+- **Added:** two files with one number are refused (`clash`), so the wrong
+  music never plays. The player prints both at start.
+- **Note:** names are read when the player starts (the box waits only 80 ms
+  for a reply); restart the player after adding files.
+- **Installed:** COM3 runs audio-player 0.3.0. `Finale Song.wav` (a 10 s
+  cut of track 7, left in `/tracks`) loaded and played to the end from the
+  app, over the bridge and the box.
 
 ## 2026-12-16
 

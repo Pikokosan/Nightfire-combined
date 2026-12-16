@@ -1,8 +1,12 @@
 # Audio box player (audio_box/design.md, step 4): an ESP32 with a PCM5102A
 # I2S DAC and an SD card, driven by the audio box's nRF over UART.
 #
-# Tracks are NNN.wav on the SD card (track 7 is 007.wav): 16-bit stereo PCM
-# at 44.1 or 48 kHz. The right channel carries the LTC the nRF decodes; the
+# Tracks are .wav files in the root of the SD card: 16-bit stereo PCM at 44.1
+# or 48 kHz. The radio and the UART carry a track number, not a name:
+# 001.wav to 999.wav are 1 to 999, and any other name has a number worked out
+# from it (track_id), which the app works out the same way. The names are
+# read once, at start: the box waits only 80 ms for a reply, and reading a
+# full card takes longer. LIST reads them again. The right channel carries the LTC the nRF decodes; the
 # left goes to the amplifier.
 #
 # UART protocol, one line each way, ASCII, "\n" ends a line:
@@ -14,7 +18,8 @@
 #   STATUS            -> STATUS n <pos_ms> <state> <length_ms>
 #   (state as SHOW_TIME: 0 stopped, 1 playing, 3 ended)
 #   anything else     -> ERR ?
-# <why> is nofile, format, range or busy. When a track ends the player also
+# <why> is nofile, format, range, busy or clash (two files on the card have
+# this number: rename one). When a track ends the player also
 # sends "ENDED n" unasked. <start_ms> is how long after OK PLAY the track's
 # first sample comes out: the I2S DMA buffer is full of silence when it
 # starts, so the first data waits behind it (85 ms at 48 kHz, 93 at 44.1;
@@ -30,10 +35,11 @@
 # it is only as good as that estimate (a few ms); the nRF uses the LTC it
 # decodes from the DAC's output as the real position and this as a check.
 
+import binascii
 import time
 
 APP_NAME = "audio-player"
-APP_VERSION = "0.2.4"
+APP_VERSION = "0.3.0"
 
 STATE_STOPPED = 0
 STATE_PLAYING = 1
@@ -42,10 +48,25 @@ STATE_ENDED = 3
 CHUNK_BYTES = 4096            # ~21 ms of 48 kHz stereo per I2S write
 I2S_BUFFER_BYTES = 16384      # DMA buffer: ~85 ms at 48 kHz
 LINK_TIMEOUT_MS = 2000        # playing with no command for this long: stop
+WHYS = ("nofile", "format", "range", "busy", "clash")
 
 
 class WavError(Exception):
     pass
+
+
+def track_id(name):
+    """The track number of a .wav file name, or None if it isn't one: 1-999
+    for a name that is just that number, else 1000-65535 from a CRC of the
+    name with A-Z in lower case. The app has the same rule
+    (nightfire-app/lib/scripts/show_audio.dart): change both or neither."""
+    raw = name.encode().lower()         # bytes: only A-Z change
+    if len(raw) < 5 or not raw.endswith(b".wav"):
+        return None
+    stem = raw[:-4]
+    if len(stem) <= 3 and stem.isdigit() and int(stem) > 0:
+        return int(stem)
+    return 1000 + (binascii.crc32(raw) & 0xFFFFFFFF) % 64536
 
 
 def wav_info(f):
@@ -90,8 +111,9 @@ class AudioPlayer:
     called often while playing."""
 
     def __init__(self, open_file, make_i2s, clock=None, diff=None, buffer_bytes=I2S_BUFFER_BYTES,
-                 mute=None):
+                 mute=None, names=None):
         self.open_file = open_file
+        self.names = {} if names is None else names     # track -> file name, "" if two files clash
         self.make_i2s = make_i2s
         self.clock = clock or time.ticks_ms
         self.diff = diff or time.ticks_diff
@@ -117,10 +139,17 @@ class AudioPlayer:
 
     def probe(self, track):
         """(rate, data_start, data_bytes) of a track, or raises."""
-        if not 1 <= track <= 999:
+        if not 1 <= track <= 65535:
             raise WavError("range")
+        name = self.names.get(track)
+        if name == "":
+            raise WavError("clash")
+        if name is None:
+            if track > 999:
+                raise WavError("nofile")
+            name = self.file_name(track)
         try:
-            f = self.open_file(self.file_name(track))
+            f = self.open_file(name)
         except OSError:
             raise WavError("nofile")
         try:
@@ -287,25 +316,33 @@ class LineProtocol:
                 try:
                     return "OK LOAD %d %d" % (track, p.load(track))
                 except WavError as e:
-                    return "ERR LOAD %d %s" % (track, e.args[0] if e.args[0] in ("nofile", "format", "range", "busy") else "format")
+                    return "ERR LOAD %d %s" % (track, e.args[0] if e.args[0] in WHYS else "format")
             if name == "PLAY" and len(words) == 3:
                 track, from_ms = int(words[1]), int(words[2])
                 try:
                     p.play(track, from_ms)
                     return "OK PLAY %d %d" % (track, p.start_delay_ms())
                 except WavError as e:
-                    return "ERR PLAY %d %s" % (track, e.args[0] if e.args[0] in ("nofile", "format", "range") else "format")
+                    return "ERR PLAY %d %s" % (track, e.args[0] if e.args[0] in WHYS else "format")
         except ValueError:
             pass
         return "ERR ?"
 
 
-def list_tracks(listdir, root):
-    out = []
+def index_tracks(listdir, root):
+    """{track: file name} of the .wav files in root; "" for a number two files
+    share, which then can't be played: the wrong music is worse than none."""
+    out = {}
     for name in listdir(root):
-        if len(name) == 7 and name[3:].lower() == ".wav" and name[:3].isdigit():
-            out.append(int(name[:3]))
-    return sorted(out)
+        track = track_id(name)
+        if track is None or name.startswith("."):      # "._x.wav": macOS leftovers
+            continue
+        if track in out:
+            print("player: two files are track %d, rename one: %s" % (track, name))
+            out[track] = ""
+        else:
+            out[track] = name
+    return out
 
 
 class Board:
@@ -321,6 +358,7 @@ class Board:
         self.root = None            # where the tracks are: "/sd", the flash, or none
         self.sd_error = None
         self.flash_root = "/tracks"
+        self.names = {}             # track -> file name, kept by tracks()
 
     def get(self, name, default):
         return getattr(self.cfg, name, default)
@@ -375,13 +413,15 @@ class Board:
                     tx=self.get("UART_TX_PIN", 17), rx=self.get("UART_RX_PIN", 16))
 
     def tracks(self):
+        """Read the card's file names into names; the track numbers."""
         import os
-        if self.root is None:
-            return []
-        try:
-            return list_tracks(os.listdir, self.root)
-        except OSError:
-            return []
+        self.names.clear()          # the same dict: the player has it too
+        if self.root is not None:
+            try:
+                self.names.update(index_tracks(os.listdir, self.root))
+            except OSError:
+                pass
+        return sorted(self.names)
 
     def open_track(self, name):
         if self.root is None:
@@ -474,12 +514,15 @@ def selftest(seconds=2, cfg=None):
 def main():
     """Run on the ESP32 (main.py calls this)."""
     board = Board()
-    if board.mount_sd():
-        sd_note = "tracks %s" % board.tracks()
+    mounted = board.mount_sd()
+    board.tracks()
+    files = ", ".join("%d %s" % (t, board.names[t] or "(clash)") for t in sorted(board.names))
+    if mounted:
+        sd_note = "tracks: %s" % files
     else:
-        sd_note = "no SD card (%s), %s" % (board.sd_error, "tracks %s from %s" % (
-            board.tracks(), board.root) if board.root else "running with no tracks")
-    player = AudioPlayer(board.open_track, board.make_i2s, mute=board.make_mute())
+        sd_note = "no SD card (%s), %s" % (board.sd_error, "tracks from %s: %s" % (
+            board.root, files) if board.root else "running with no tracks")
+    player = AudioPlayer(board.open_track, board.make_i2s, mute=board.make_mute(), names=board.names)
     proto = LineProtocol(player, board.tracks)
     uart = board.make_uart()
     print("%s %s on %s: %s" % (APP_NAME, APP_VERSION, board.get("BOARD", "esp32"), sd_note))

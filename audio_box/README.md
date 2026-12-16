@@ -20,7 +20,7 @@ Where the work stands, the bench, and the parts to order before going on:
 - Step 4 (a real player): the player is an ESP32 (or ESP32-S3) with a
   PCM5102A DAC. The LTC reference encoder, decoder and test-track
   generator, the player firmware and the box's player driver (audio-box
-  0.2.5, `PLAYER = "uart"`) are done. The player (audio-player 0.2.4) runs
+  0.2.5, `PLAYER = "uart"`) are done. The player (audio-player 0.3.0) runs
   on an ESP32-S3 and plays through its I2S, driven by the box over the
   UART; the bench check passes from the bridge through to it (19 of 19).
   No DAC or SD card yet. The
@@ -103,7 +103,8 @@ with it).
 
 On the box, set `PLAYER = "uart"` in its config (`configs/audio_box.py`)
 and reinstall it. Install the player (stock MicroPython on the ESP32
-first), then copy tracks to the SD card as `001.wav` ... `999.wav`:
+first), then copy the tracks to the SD card (any `.wav` name; restart the player after
+adding files):
 
     powershell -ExecutionPolicy Bypass -File scripts\install\upload_audio_player.ps1 -Port COM7
     powershell -ExecutionPolicy Bypass -File scripts\install\upload_audio_player.ps1 -Port COM3 -Board esp32s3

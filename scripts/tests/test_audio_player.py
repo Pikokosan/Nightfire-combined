@@ -25,6 +25,7 @@ from test_ltc import crossings_us  # noqa: E402
 
 CLOCK = {"ms": 0}
 TRACK_S = 3.0
+IDS = {"000.wav": 50928, "1234.wav": 33171, "finale song.wav": 35665, "été.wav": 29550}
 
 
 class FakeI2S:
@@ -94,14 +95,16 @@ class PlayerTest(unittest.TestCase):
         write_bad(os.path.join(cls.dir, "010.wav"), bits=8)
         with open(os.path.join(cls.dir, "011.wav"), "wb") as f:
             f.write(b"not a wav at all")
+        write_track(os.path.join(cls.dir, "Finale Song.WAV"), seconds=0.5)
 
     def setUp(self):
         FakeI2S.instances = []
         self.mutes = []
         self.player = pm.AudioPlayer(
             lambda name: open(os.path.join(self.dir, name), "rb"), FakeI2S,
-            clock=lambda: CLOCK["ms"], diff=lambda a, b: a - b, mute=self.mutes.append)
-        self.proto = pm.LineProtocol(self.player, lambda: pm.list_tracks(os.listdir, self.dir))
+            clock=lambda: CLOCK["ms"], diff=lambda a, b: a - b, mute=self.mutes.append,
+            names=pm.index_tracks(os.listdir, self.dir))
+        self.proto = pm.LineProtocol(self.player, lambda: sorted(self.player.names))
 
     def tearDown(self):
         self.player.close()
@@ -154,7 +157,7 @@ class WavTests(PlayerTest):
 class CommandTests(PlayerTest):
     def test_ping_list_load(self):
         self.assertEqual(self.ask("PING"), "PONG audio-player " + pm.APP_VERSION)
-        self.assertEqual(self.ask("LIST"), "TRACKS 7,8,9,10,11")
+        self.assertEqual(self.ask("LIST"), "TRACKS 7,8,9,10,11,%d" % pm.track_id("finale song.wav"))
         self.assertEqual(self.ask("LOAD 7"), "OK LOAD 7 3000")
         self.assertEqual(self.ask("LOAD 8"), "OK LOAD 8 1000")
         self.assertEqual(self.ask("STATUS"), "STATUS 8 0 0 1000")
@@ -162,6 +165,30 @@ class CommandTests(PlayerTest):
         self.assertEqual(self.ask("LOAD 9"), "ERR LOAD 9 format")
         self.assertEqual(self.ask("LOAD 11"), "ERR LOAD 11 format")
         self.assertEqual(self.ask("LOAD 0"), "ERR LOAD 0 range")
+
+    def test_track_ids(self):
+        # The app's test (test/show_audio_test.dart) has the same list.
+        for name, track in (("007.wav", 7), ("7.WAV", 7), ("999.wav", 999), ("000.wav", IDS["000.wav"]),
+                            ("1234.wav", IDS["1234.wav"]), ("Finale Song.WAV", IDS["finale song.wav"]),
+                            ("finale song.wav", IDS["finale song.wav"]), ("été.wav", IDS["été.wav"]),
+                            ("song.mp3", None), (".wav", None), ("song", None)):
+            self.assertEqual(pm.track_id(name), track, name)
+
+    def test_named_file(self):
+        track = IDS["finale song.wav"]
+        self.assertEqual(self.ask("LOAD %d" % track), "OK LOAD %d 500" % track)
+        self.assertEqual(self.ask("PLAY %d 0" % track), "OK PLAY %d 85" % track)
+        self.run_ms(800)
+        self.assertEqual(self.ask("STATUS"), "STATUS %d 500 3 500" % track)
+        self.assertEqual(self.ask("LOAD 5000"), "ERR LOAD 5000 nofile")
+        self.assertEqual(self.ask("LOAD 65536"), "ERR LOAD 65536 range")
+
+    def test_two_files_with_one_number_play_neither(self):
+        names = pm.index_tracks(lambda root: ["7.wav", "007.wav", "._a.wav", "notes.txt", "8.wav"], "")
+        self.assertEqual(names, {7: "", 8: "8.wav"})
+        self.player.names = names
+        self.assertEqual(self.ask("LOAD 7"), "ERR LOAD 7 clash")
+        self.assertEqual(self.ask("PLAY 7 0"), "ERR PLAY 7 clash")
 
     def test_bad_lines(self):
         for line in ("HELLO", "PLAY 7", "PLAY x 0", "LOAD", "STOP now", ""):
@@ -331,9 +358,15 @@ class BoardTests(unittest.TestCase):
         write_track(os.path.join(board.flash_root, "007.wav"), seconds=0.1)
         self.assertTrue(board.use_flash())
         self.assertEqual(board.tracks(), [7])
-        player = pm.AudioPlayer(board.open_track, lambda rate: None, clock=lambda: 0, diff=lambda a, b: a - b)
+        player = pm.AudioPlayer(board.open_track, lambda rate: None, clock=lambda: 0, diff=lambda a, b: a - b,
+                                names=board.names)
         proto = pm.LineProtocol(player, board.tracks)
         self.assertEqual(proto.feed(b"LIST\nLOAD 7\n"), ["TRACKS 7", "OK LOAD 7 100"])
+        # A file added since the start is found after LIST.
+        write_track(os.path.join(board.flash_root, "Opening.wav"), seconds=0.1)
+        track = pm.track_id("opening.wav")
+        self.assertEqual(proto.feed(b"LOAD %d\nLIST\nLOAD %d\n" % (track, track)),
+                         ["ERR LOAD %d nofile" % track, "TRACKS 7,%d" % track, "OK LOAD %d 100" % track])
         player.close()
 
     def test_tone_is_whole_cycles(self):
