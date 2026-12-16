@@ -26,7 +26,9 @@ run).
 
 ## Unreleased
 
-### Docs — NFCP protocol document corrected against the code
+## 2026-12-16
+
+### Docs — NFCP protocol document corrected against the code — `4767209`
 - **Fixed:** `NFCP_Protocol_Documentation.md` rewritten from `main/nfcp.py` and
   the module, box and bridge handlers: frame layout and types, every
   command with its number and data, ACK and NACK codes, which commands get
@@ -34,8 +36,6 @@ run).
   now real ones. Wrong before, among others: the start markers, SCRIPT_STEP
   (it fires cues; it isn't a debugging step) and scripts (cue times, not
   code).
-
-## 2026-12-16
 
 ### Audio box — LTC input circuit in the docs — `b14634a`
 - **Added:** `audio_box/design.md`, "LTC input circuit": the DAC's right
