@@ -26,14 +26,16 @@ run).
 
 ## Unreleased
 
-### Audio box — LTC input circuit in the docs
+## 2026-12-16
+
+### Audio box — LTC input circuit in the docs — `b14634a`
 - **Added:** `audio_box/design.md`, "LTC input circuit": the DAC's right
   output to the nRF's P0.02 through 1 µF, a 2 × 100 kΩ bias and 10 kΩ in
   series, with the signal levels. Not built or tested yet.
 - **Changed:** the parts list in `audio_box/STATUS.md` has 10 kΩ, not
   1 kΩ, for the series resistor.
 
-### Docs — NFCP protocol overview
+### Docs — NFCP protocol overview — `b14634a`
 - **Added:** `NFCP_Protocol_Documentation.md`, a draft overview of the NFCP
   frames and commands. Its diagrams are still placeholders.
 
