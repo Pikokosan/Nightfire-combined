@@ -26,7 +26,9 @@ run).
 
 ## Unreleased
 
-### Audio player 0.3.0 — tracks with any file name
+## 2026-12-16
+
+### Audio player 0.3.0 — tracks with any file name — `b9ce5e9`
 - **Added:** the player plays any `.wav` name, not only `001.wav` to
   `999.wav`. The radio and the UART still carry a 16-bit track number:
   other names have one worked out from the name (1000-65535, CRC-32), by
@@ -40,8 +42,6 @@ run).
 - **Installed:** COM3 runs audio-player 0.3.0. `Finale Song.wav` (a 10 s
   cut of track 7, left in `/tracks`) loaded and played to the end from the
   app, over the bridge and the box.
-
-## 2026-12-16
 
 ### Docs — NFCP protocol document corrected against the code — `4767209`
 - **Fixed:** `NFCP_Protocol_Documentation.md` rewritten from `main/nfcp.py` and
