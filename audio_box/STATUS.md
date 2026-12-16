@@ -143,8 +143,8 @@ igniters, 10 shows each run:
 2. Native LTC capture in the nRF image (C, next to `nrf_radio`):
    comparator, PPI, TIMER capture, the decoder in C, tested against
    `ltc.py`. Needs a MicroPython image rebuild and a reflash of the box.
-3. The LTC input circuit from the DAC's right output to the nRF (parts
-   below).
+3. The LTC input circuit from the DAC's right output to the nRF's P0.02
+   (designed, not built: design.md, "LTC input circuit"; parts below).
 4. Bench test 4: a generated track on the player, the click and a module
    output on two scope / logic-analyser channels.
 
@@ -185,7 +185,7 @@ For the LTC input to the nRF (step 4):
 |---|---|---|
 | 1 µF capacitor (film or ceramic) | 2 | AC coupling from the DAC's right output |
 | 100 kΩ resistors | 4 | Bias the signal to half the supply |
-| 1 kΩ resistors | 2 | Series resistor into the nRF pin |
+| 10 kΩ resistors | 2 | Series resistor into the nRF pin (was 1 kΩ: too little protection if a full-scale signal gets onto the right channel) |
 | Comparator, e.g. TLV3201 or LM393 (optional) | 1–2 | Only if the nRF's own comparator turns out too noisy |
 
 For measuring and more modules:

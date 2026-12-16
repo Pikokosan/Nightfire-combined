@@ -97,8 +97,9 @@ at the right rate (within 2 ppm over 60 s), and the box follows the
 player's clock anyway (audio-box 0.2.1+).
 
 The PCM5102A's left output goes to the amplifier. The right output carries
-the LTC back to the nRF (AC coupled and biased; that circuit comes with the
-nRF capture).
+the LTC back to the nRF's P0.02, AC coupled and biased: see "LTC input
+circuit" in [design.md](design.md) (not built yet; the nRF capture comes
+with it).
 
 On the box, set `PLAYER = "uart"` in its config (`configs/audio_box.py`)
 and reinstall it. Install the player (stock MicroPython on the ESP32

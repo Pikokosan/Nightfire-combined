@@ -292,7 +292,8 @@ AUDIO_STOP to the box.
   DFPlayer Mini for cleaner audio and an exact sample position.
 - The player's right channel (LTC, from the track) goes back into the nRF:
   AC coupling, bias to mid-supply, then the nRF COMP peripheral or an
-  external comparator. The left channel goes to the amplifier.
+  external comparator (see LTC input circuit). The left channel goes to
+  the amplifier.
 - Optional: a level detect on the left channel, so the box can report "no
   audio" (the `level` byte in AUDIO_STATUS_REQ).
 
@@ -302,6 +303,38 @@ playback stalls or the cable comes out, the timecode stops, and the modules
 stop. Cheap MP3 players report position only in whole seconds, if at all.
 A player that reports its exact sample position could skip the decoder,
 but loses that check.
+
+**LTC input circuit** (proposed 2026-12-16; not built or tested yet).
+
+```
+                                 3.3 V (nice!nano)
+                                   |
+                                 100 k
+                  1 uF             |          10 k
+PCM5102A right ----||--------------+---------/\/\/------- P0.02 (AIN0, COMP)
+                                   |
+                                 100 k
+                                   |
+PCM5102A GND ----------------------+--------------------- nice!nano GND
+```
+
+- *1 µF:* blocks DC. With the two 100 kΩ (50 kΩ in parallel) it cuts off
+  at about 3 Hz, far below LTC's 1.2-2.4 kHz. An electrolytic goes with
+  its + side to the nRF.
+- *2 × 100 kΩ:* hold the pin at 1.65 V. Fed from the nice!nano's 3.3 V, not
+  the ESP32's, so the midpoint follows the comparator's reference (VDD).
+- *10 kΩ:* limits the current into the pin. LTC at -10 dBFS swings the pin
+  about 0.7 to 2.6 V. A full-scale signal (a wrong file, music on the
+  right channel; 2.1 Vrms from the DAC) would go to about -1.3 and 4.6 V,
+  past the pin's limits: about 0.1 mA through 10 kΩ (1 mA through 1 kΩ).
+  The delay it adds is well under 1 µs.
+- *COMP:* threshold half of VDD with about ±0.1 V of hysteresis. An
+  external comparator only if that turns out too noisy.
+- *Pin:* P0.02 is an analog input and free of the player UART
+  (P0.06/P0.08). P0.29 (AIN5) and P0.31 (AIN7) would also do.
+- *Without the DAC:* the ESP32 can make LTC on a spare GPIO (0-3.3 V),
+  wired to P0.02 through the 10 kΩ only, with no capacitor or bias, and
+  a common GND. That tests the capture and the decoder, not this circuit.
 
 **LTC decoding.**
 - SMPTE LTC is 80 bits per frame, biphase mark: the signal flips at every
