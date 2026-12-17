@@ -26,7 +26,9 @@ run).
 
 ## Unreleased
 
-### Audio player 0.3.1 — stall check; LTC dropped for now
+## 2026-12-17
+
+### Audio player 0.3.1 — stall check; LTC dropped for now — `468ce64`
 - **Added:** the player stops if the gap between two I2S writes reaches
   80% of the DMA buffer (68 ms at 48 kHz, 74 at 44.1), printing why. The
   DAC may then have played silence its position doesn't count, so it
@@ -41,7 +43,7 @@ run).
   `player_main_030.py`). The 16 s tune from the SD card, from the bridge
   through the box, played to the end without tripping the check.
 
-### Audio box — the SD card wired and working
+### Audio box — the SD card wired and working — `468ce64`
 - **Tested:** a microSD module on the ESP32-S3 (COM3) with a 16 GB SDHC
   card. The player mounts it at start; the 16 s tune played from it from
   the bridge, over the radio, through the box, and sounded clean. Long
@@ -51,7 +53,7 @@ run).
 - **Changed:** `audio_box/STATUS.md` and `audio_box/README.md` say so, and
   the README warns about regulator modules and the S3's 5V pin.
 
-### Tools — soak test from the SD card
+### Tools — soak test from the SD card — `468ce64`
 - **Added:** `audio_box/player/soak_test.py` takes `root=`: with
   `root="/sd/soak"` it mounts the SD card and writes and plays its track
   there; `clean(root)` deletes it. The default is still the flash.
@@ -60,7 +62,7 @@ run).
   85 ms buffer), every play ended on time, the position within 1 ppm of
   the board's clock.
 
-### Audio box — the DAC wired and checked by ear
+### Audio box — the DAC wired and checked by ear — `468ce64`
 - **Tested:** the PCM5102A on the ESP32-S3 (COM3). The 40 s tone and a
   16 s tune (left, right, then both) played to the end straight from the
   S3 and sounded right, with left and right the right way round. The
