@@ -17,7 +17,7 @@ run).
 | Part | Version | Note |
 |---|---|---|
 | Bridge | usb-master-0.4.7 | Chase START and audio box commands (audio box sync). On the COM12 bridge since 2026-11-24 (installed over USB, permanent; backup in `dist/bridge_backup_20261124_131832`). |
-| Field | field-module 0.3.7 | Time code anchored at radio arrival (0.3.7). On COM16 since 2026-12-02 (backup of 0.3.6 in `dist/field_backup_COM16_20261202`). Dead `loop_once()` removed (0.3.6). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
+| Field | field-module 0.3.8 | `field_main.py` split into modules, no change in behaviour (0.3.8). On COM16 since 2026-12-17 (backup of 0.3.7 in `dist/field_backup_COM16_20261217`). Time code anchored at radio arrival (0.3.7). On COM16 since 2026-12-02 (backup of 0.3.6 in `dist/field_backup_COM16_20261202`). Dead `loop_once()` removed (0.3.6). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
 | Dummy | nrf-dummy 0.2.7 | Time code anchored at radio arrival (0.2.7). Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
 | Audio box | audio-box 0.2.5 | Fake clock or the ESP32 player (`PLAYER = "uart"`); follows the player's clock (0.2.1); survives junk on the UART (0.2.2); stops the player when it starts (0.2.3); waits for the player's start delay (0.2.4); a gentler, better-timed follow (0.2.5). COM18 runs 0.2.5 with `PLAYER = "uart"`, wired to the S3 on COM3 (2026-12-01). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
 | Audio player | audio-player 0.3.1 | Stops itself if the gap between I2S writes reaches 80% of the DMA buffer (0.3.1). Any `.wav` name (0.3.0). ESP32 or ESP32-S3 + PCM5102A; tracks from `/tracks` on the flash when there is no SD card (0.2.2); stops on its own after 2 s with no word from the box (0.2.3); says its start delay in `OK PLAY` (0.2.4). On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0); PCM5102A DAC wired and checked by ear 2026-12-16, microSD card working 2026-12-17; soak test passed 2026-11-28; driven by the box over the UART, bench check from the bridge 19 of 19, 2026-12-01. COM3 runs 0.3.0 since 2026-12-16, 0.3.1 since 2026-12-17 (0.3.0 kept on it as `player_main_030.py`). |
@@ -27,6 +27,23 @@ run).
 ## Unreleased
 
 ## 2026-12-17
+
+### Field 0.3.8 on COM16
+- **Installed (2026-12-17):** field 0.3.8 on COM16, its own config kept.
+  Backup of every file (0.3.7) in `dist/field_backup_COM16_20261217`.
+- **On hardware (2026-12-17):** `mesh_hw_smoke.py --uid D96E30DD`
+  through the COM12 bridge: 10 of 11 checks pass (info shows 0.3.8,
+  output status, script clear + load, disarm, 20 pings lost 0, 50 reliable
+  pings failed 0). The resistance scan is refused (NACK, internal error)
+  because the module now boots with a startup fault, "595 chain no q7s
+  feedback": the 74HC595 chain test sends a marker through the 24 bits and
+  it never comes back on Q7S (P1.00). Not caused by 0.3.8: the 0.3.7 backup,
+  put back on the board, fails the same check three times out of three and
+  the same smoke check, and on 2026-12-02 0.3.7 passed 11 of 11. Something
+  changed on the board's output chain or its Q7S wire since. With that
+  fault the module refuses ARM and FIRE, as it should.
+- **Memory:** with the firmware loaded, 61,840 bytes in use on 0.3.8 against
+  60,832 on 0.3.7; 93,440 bytes free.
 
 ### Field 0.3.8 — field_main.py split into modules — `ecab806`
 - **Changed (Field):** `field_main.py` (1,378 lines) split into
