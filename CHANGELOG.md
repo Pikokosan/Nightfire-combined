@@ -28,7 +28,7 @@ run).
 
 ## 2026-12-17
 
-### Field 0.3.8 — field_main.py split into modules
+### Field 0.3.8 — field_main.py split into modules — `ecab806`
 - **Changed (Field):** `field_main.py` (1,378 lines) split into
   `field_config.py` (settings from the board config), `field_store.py`
   (the CRC-checked files the app's settings are saved in),
@@ -54,7 +54,7 @@ run).
   `field_main.py`, and fail when disarm stops clearing the cues. 21 test
   files pass. Not yet on hardware: COM16 wasn't plugged in.
 
-### ESP32 master retired; tests run with one command
+### ESP32 master retired; tests run with one command — `ecab806`
 - **Removed (Tools, Hardware):** the older ESP32 touchscreen master and
   its UART radio bridge: `master_main.py`, `nrf_bridge_main.py`,
   `display_driver.py`, `ch422g.py`, `sdcard_driver.py`,
