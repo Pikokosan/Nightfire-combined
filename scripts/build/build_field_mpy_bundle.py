@@ -1,23 +1,108 @@
+"""Build the single-file field-module image (field_main.mpy's source).
+
+Concatenates the field firmware and the shared module code into one file,
+with the imports between them removed, so the board loads one .mpy. Every
+file lands in one namespace: the build stops if two files define the same
+top-level function or class.
+"""
+
 from __future__ import print_function
 
 import argparse
+import ast
 import io
 import os
+import re
 
 
-LOCAL_IMPORTS = {
-    "module_ota": ["import module_ota\n"],
-    "nrf_module_common": ["import nrf_module_common\n"],
-    "module_lcd": ["from module_lcd import DebouncedButton, LcdMenu\n"],
-    "module_link": ["from module_link import ModuleLink, encode_text_field\n"],
-    "mesh": ["from mesh import MESH_DEFAULT_MAX_HOPS, MESH_RADIO_ADDRESS\n"],
-    "module_script": ["from module_script import ScriptEngine\n"],
-    "analog_mux74hc4051": ["from analog_mux74hc4051 import HC4051Scanner\n"],
-    "nfcp": ["from nfcp import *\n"],
-    "shift_register74hc595": [
-        "from shift_register74hc595 import ShiftRegister74HC59524\n"
+# In bundle order: a file may only use names from files above it.
+BUNDLE_FILES = (
+    "nfcp.py",
+    "module_ota.py",
+    "nrf_module_common.py",
+    "adc_scaling.py",
+    "field_measurement.py",
+    "analog_mux74hc4051.py",
+    "shift_register74hc595.py",
+    "lcd1602_i2c.py",
+    "mesh.py",
+    "module_link.py",
+    "module_script.py",
+    "module_lcd.py",
+    "field_config.py",
+    "field_store.py",
+    "field_hw.py",
+    "field_outputs.py",
+    "field_resistance.py",
+    "field_main.py",
+)
+LOCAL_MODULES = set(name[:-3] for name in BUNDLE_FILES)
+
+# Same name on purpose: field_main.get_default_unique_id() wraps the shared
+# one, which the bundle reaches as nrf_module_common.get_default_unique_id
+# (bound before field_main.py redefines the bare name).
+ALLOWED_DUPLICATES = {"get_default_unique_id"}
+
+# nfcp.py's packet builders are for the PC and the bridge; a module only
+# parses packets and builds its replies.
+NFCP_BUILDERS_NOT_BUNDLED = {
+    "_encode_fire_mask",
+    "build_broadcast",
+    "build_arm_broadcast",
+    "build_disarm_broadcast",
+    "build_discover_broadcast",
+    "build_keepalive_broadcast",
+    "build_group_fire",
+    "build_unique_fire",
+    "build_unique_command",
+    "build_arm_unique",
+    "build_disarm_unique",
+    "build_set_group",
+    "build_set_unique",
+    "build_set_network",
+    "build_set_radio_channel",
+    "build_continuity_request",
+    "build_resistance_request",
+    "build_output_status_request",
+    "build_set_resistance_calibration",
+    "build_ping",
+    "build_info_request",
+    "build_ota_update_begin",
+    "build_ota_update_write",
+    "build_ota_update_end",
+    "build_ota_update_abort",
+    "build_ota_update_reboot",
+    "build_script_clear",
+    "build_script_load",
+    "build_time_sync_broadcast",
+    "build_script_start_broadcast",
+    "build_script_start",
+    "build_script_stop_broadcast",
+    "build_script_stop",
+    "build_script_heartbeat_broadcast",
+    "build_script_heartbeat",
+    "build_script_step",
+    "build_continuity_response",
+}
+
+# module_ota and nrf_module_common are used as `module.name(...)`, so the
+# bundle gives each an object holding its functions.
+MODULE_SHIMS = {
+    "module_ota.py": ("module_ota", (
+        "begin", "write", "end", "abort", "reboot", "poll_timeout")),
+    "nrf_module_common.py": ("nrf_module_common", (
+        "valid_radio_channel", "get_default_unique_id", "send_with_cca",
+        "LfrcCalibrator")),
+}
+
+# The LCD driver is optional on other boards; the bundle always has it.
+OPTIONAL_IMPORTS = {
+    "module_lcd.py": [
+        "try:\n    from lcd1602_i2c import I2cLcd1602\nexcept Exception:\n    I2cLcd1602 = None\n",
     ],
 }
+
+IMPORT_LINE = re.compile(r"^(?:import (\w+)\s*$|from (\w+) import )")
 
 
 def read_text(path):
@@ -45,146 +130,69 @@ def strip_class_methods(text, names):
     return "".join(output)
 
 
-def strip_field_imports(text):
-    for module_name, imports in LOCAL_IMPORTS.items():
-        for import_line in imports:
-            text = remove_exact(text, import_line, "field_main.py")
+def strip_local_imports(text, source_name):
+    """Remove top-level imports of bundled files, including multi-line
+    `from x import (...)`. Fails on an indented one, which it can't remove
+    safely."""
+    output = []
+    lines = iter(text.splitlines(True))
+    for line in lines:
+        match = IMPORT_LINE.match(line)
+        module = match and (match.group(1) or match.group(2))
+        if module in LOCAL_MODULES:
+            if line.rstrip().endswith("("):
+                for continued in lines:
+                    if continued.strip().startswith(")"):
+                        break
+            continue
+        stripped = IMPORT_LINE.match(line.lstrip())
+        inner = stripped and (stripped.group(1) or stripped.group(2))
+        if inner in LOCAL_MODULES and line[:1] in (" ", "\t"):
+            raise RuntimeError("Indented import of %s in %s" % (inner, source_name))
+        output.append(line)
+    return "".join(output)
 
-    measurement_import = (
-        "from field_measurement import (\n"
-        "    BatteryVoltageSensor,\n"
-        "    ChannelCalibration,\n"
-        "    ChannelClassifier,\n"
-        "    ChannelSenseSensor,\n"
-        "    PretestCueSenseSensor,\n"
-        "    ResistanceCalibration,\n"
-        "    STATE_FAULT,\n"
-        "    STATE_NORMAL,\n"
-        "    STATE_OPEN,\n"
-        ")\n"
-    )
-    return remove_exact(text, measurement_import, "field_main.py")
+
+def top_level_definitions(text):
+    tree = ast.parse(text)
+    return [node.name for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef))]
 
 
-def strip_imports(path, imports):
-    text = read_text(path)
-    name = os.path.basename(path)
-    for import_line in imports:
-        text = remove_exact(text, import_line, name)
+def check_clashes(parts):
+    seen = {}
+    clashes = []
+    for name, text in parts:
+        for definition in top_level_definitions(text):
+            if definition in seen and definition not in ALLOWED_DUPLICATES:
+                clashes.append("%s: %s and %s" % (definition, seen[definition], name))
+            seen.setdefault(definition, name)
+    if clashes:
+        raise RuntimeError("Top-level names clash in the bundle:\n  " + "\n  ".join(clashes))
+
+
+def prepare(main_dir, name):
+    text = read_text(os.path.join(main_dir, name))
+    for value in OPTIONAL_IMPORTS.get(name, ()):
+        text = remove_exact(text, value, name)
+    if name == "nfcp.py":
+        text = strip_class_methods(text, NFCP_BUILDERS_NOT_BUNDLED)
+    text = strip_local_imports(text, name)
+    if name in MODULE_SHIMS:
+        shim, functions = MODULE_SHIMS[name]
+        holder = "_Bundled_" + shim
+        text += "\nclass %s:\n    pass\n\n%s = %s()\n" % (holder, shim, holder)
+        for function in functions:
+            text += "%s.%s = %s\n" % (shim, function, function)
     return text
 
 
 def build_bundle(main_dir):
-    nfcp = read_text(os.path.join(main_dir, "nfcp.py"))
-    nfcp = strip_class_methods(nfcp, {
-        "_encode_fire_mask",
-        "build_broadcast",
-        "build_arm_broadcast",
-        "build_disarm_broadcast",
-        "build_discover_broadcast",
-        "build_keepalive_broadcast",
-        "build_group_fire",
-        "build_unique_fire",
-        "build_unique_command",
-        "build_arm_unique",
-        "build_disarm_unique",
-        "build_set_group",
-        "build_set_unique",
-        "build_set_network",
-        "build_set_radio_channel",
-        "build_continuity_request",
-        "build_resistance_request",
-        "build_output_status_request",
-        "build_set_resistance_calibration",
-        "build_ping",
-        "build_info_request",
-        "build_ota_update_begin",
-        "build_ota_update_write",
-        "build_ota_update_end",
-        "build_ota_update_abort",
-        "build_ota_update_reboot",
-        "build_script_clear",
-        "build_script_load",
-        "build_time_sync_broadcast",
-        "build_script_start_broadcast",
-        "build_script_start",
-        "build_script_stop_broadcast",
-        "build_script_stop",
-        "build_script_heartbeat_broadcast",
-        "build_script_heartbeat",
-        "build_script_step",
-        "build_continuity_response",
-    })
-
-    module_ota = read_text(os.path.join(main_dir, "module_ota.py"))
-    module_ota = remove_exact(module_ota, "from nfcp import *\n", "module_ota.py")
-    module_ota += (
-        "\nclass _BundledModuleOta:\n"
-        "    pass\n\n"
-        "module_ota = _BundledModuleOta()\n"
-        "module_ota.begin = begin\n"
-        "module_ota.write = write\n"
-        "module_ota.end = end\n"
-        "module_ota.abort = abort\n"
-        "module_ota.reboot = reboot\n"
-        "module_ota.poll_timeout = poll_timeout\n"
-    )
-
-    common = read_text(os.path.join(main_dir, "nrf_module_common.py"))
-    common += (
-        "\nclass _BundledNrfModuleCommon:\n"
-        "    pass\n\n"
-        "nrf_module_common = _BundledNrfModuleCommon()\n"
-        "nrf_module_common.valid_radio_channel = valid_radio_channel\n"
-        "nrf_module_common.get_default_unique_id = get_default_unique_id\n"
-        "nrf_module_common.send_with_cca = send_with_cca\n"
-        "nrf_module_common.LfrcCalibrator = LfrcCalibrator\n"
-    )
-
-    measurement = read_text(os.path.join(main_dir, "field_measurement.py"))
-    measurement = remove_exact(
-        measurement,
-        "from adc_scaling import ADCScaler, VoltageCalibration\n",
-        "field_measurement.py",
-    )
-
-    # Shared module code. Their top-level names land in the bundle namespace,
-    # so they must not clash with field_main.py.
-    mesh = read_text(os.path.join(main_dir, "mesh.py"))
-    module_link = strip_imports(os.path.join(main_dir, "module_link.py"), [
-        "import module_ota\n",
-        "import nrf_module_common\n",
-        "from nfcp import *\n",
-        "from mesh import *\n",
-    ])
-    module_script = strip_imports(os.path.join(main_dir, "module_script.py"), [
-        "from nfcp import *\n",
-    ])
-    module_lcd = strip_imports(os.path.join(main_dir, "module_lcd.py"), [
-        "import nrf_module_common\n",
-        "from module_link import count_mask_bits\n",
-        "try:\n    from lcd1602_i2c import I2cLcd1602\nexcept Exception:\n    I2cLcd1602 = None\n",
-    ])
-
-    field_main = strip_field_imports(read_text(os.path.join(main_dir, "field_main.py")))
-
-    parts = [
-        "# Generated compact field-module image. Do not edit.\n",
-        nfcp,
-        module_ota,
-        common,
-        read_text(os.path.join(main_dir, "adc_scaling.py")),
-        measurement,
-        read_text(os.path.join(main_dir, "analog_mux74hc4051.py")),
-        read_text(os.path.join(main_dir, "shift_register74hc595.py")),
-        read_text(os.path.join(main_dir, "lcd1602_i2c.py")),
-        mesh,
-        module_link,
-        module_script,
-        module_lcd,
-        field_main,
-    ]
-    return "\n\n".join(parts)
+    parts = [(name, prepare(main_dir, name)) for name in BUNDLE_FILES]
+    check_clashes(parts)
+    texts = ["# Generated compact field-module image. Do not edit.\n"]
+    texts += [text for _name, text in parts]
+    return "\n\n".join(texts)
 
 
 def main():

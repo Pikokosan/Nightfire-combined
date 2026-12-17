@@ -7,7 +7,7 @@ Run these from the repository root so their imports resolve correctly, for
 example:
 
 ```powershell
-python .\scripts\diagnostics\test_master_discover_noinfo.py --master COM21
+py -3 .\scripts\diagnostics\mesh_hw_smoke.py --bridge COM12
 ```
 
 Offline regression tests go in `scripts/tests/`; tests that drive real

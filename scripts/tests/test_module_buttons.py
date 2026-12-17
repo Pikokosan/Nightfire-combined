@@ -106,12 +106,11 @@ class NfcPinTests(unittest.TestCase):
         faults = []
         import sys
         sys.modules["machine"] = machine
-        ns = load("field_main.py", ("release_nfc_pins",), {
+        ns = load("field_hw.py", ("release_nfc_pins",), {
             "machine": machine,
             "time": SimpleNamespace(sleep_ms=lambda ms: None),
-            "record_startup_fault": faults.append,
         })
-        return ns["release_nfc_pins"], calls, faults
+        return (lambda pins: ns["release_nfc_pins"](pins, faults.append)), calls, faults
 
     def tearDown(self):
         import sys

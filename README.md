@@ -20,7 +20,6 @@ Android app ──USB── bridge (dongle) ~~radio~~ field modules / dummy modu
 | Build or work on the Android app | The [nightfire-app](https://github.com/Pikokosan/nightfire-app) repo (a sibling folder, `../../nightfire-app`) |
 | Understand the mesh radio | [docs/mesh_radio_design.md](docs/mesh_radio_design.md) |
 | Sync a show to an audio box (design) | [audio_box/design.md](audio_box/design.md) |
-| Use the older ESP32 touchscreen master | [docs/esp32_master.md](docs/esp32_master.md) |
 | See what changed | [CHANGELOG.md](CHANGELOG.md) |
 | Find a file | [docs/project_layout.md](docs/project_layout.md) |
 

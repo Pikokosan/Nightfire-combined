@@ -28,6 +28,50 @@ run).
 
 ## 2026-12-17
 
+### Field 0.3.8 — field_main.py split into modules
+- **Changed (Field):** `field_main.py` (1,378 lines) split into
+  `field_config.py` (settings from the board config), `field_store.py`
+  (the CRC-checked files the app's settings are saved in),
+  `field_hw.py` (pin and ADC helpers, NFC pin release, VCC switch),
+  `field_outputs.py` (`CueOutputs`: which cues are on and when they switch
+  off), `field_resistance.py` (`ResistanceReader`, calibration parsing)
+  and `field_main.py` (arming, firing, command handlers, main loop; 889
+  lines). No change in behaviour: the arm, fire and disarm code is the same
+  apart from the cue state now living in `cues` (`CueOutputs`) instead of
+  `fire_out_mask`, `fire_deadlines` and `FIRE_PULSE_MS`. Same saved files,
+  same commands; the board still gets one `field_main.mpy`, 777 bytes
+  bigger compiled (57,385).
+- **Changed (Tools):** `build_field_mpy_bundle.py` takes its file list in
+  bundle order, strips imports between bundled files by itself, and stops
+  if two files define the same top-level function or class.
+  `upload_field_module.ps1` also removes stray copies of the new files.
+- **Tested:** `scripts/tests/test_field_firmware.py`, new: the field
+  firmware on fake hardware (Pro Micro config), 17 tests of booting SAFE,
+  arming and the arm voltage check, firing and cue hold times, disarm,
+  link-loss disarm, startup fault, fire pulse, saved ids and resistance
+  calibration. Each runs on `field_main.py` with its modules and again on
+  the built bundle. The same 17 also passed on the old 0.3.7
+  `field_main.py`, and fail when disarm stops clearing the cues. 21 test
+  files pass. Not yet on hardware: COM16 wasn't plugged in.
+
+### ESP32 master retired; tests run with one command
+- **Removed (Tools, Hardware):** the older ESP32 touchscreen master and
+  its UART radio bridge: `master_main.py`, `nrf_bridge_main.py`,
+  `display_driver.py`, `ch422g.py`, `sdcard_driver.py`,
+  `adafruit_trellis.py`, `trellis_hardware_test.py`,
+  `configs/bridge_esp32_master.py` and `docs/esp32_master.md` (about 9,000
+  lines). With them went the scripts that only ran on the master: 17
+  bench tests (`test_master_*`, the `test_nrf_*` ones that drive the
+  master's UART), 9 diagnostics, its upload, bootloader and SD-card package
+  scripts, `upload_trellis_test.ps1`, the four `test_master_*` unit tests
+  and the master half of `test_field_resistance.py`. They are in git
+  history up to `d126238`. The bridge, field module, dummy and audio box
+  code is unchanged.
+- **Added (Tools):** `scripts/tests/run_all.py` runs every offline test
+  file, each in its own process, and exits non-zero on a failure. The
+  files swap in fake board modules when they import, so they can't share
+  one process. 20 files pass.
+
 ### nRF image — 2026-12-01 build on the bridge and the audio box — `7693c77`
 - **Installed (2026-12-17):** the 2026-12-01 Radio image on COM12 (bridge)
   and the Audio image on COM18 (audio box), so all three bench boards run

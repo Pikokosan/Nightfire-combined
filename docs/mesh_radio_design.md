@@ -2,6 +2,11 @@
 
 Status: draft, branch `Mesh`. Nothing here is implemented yet.
 
+The ESP32 touchscreen master and its UART bridge (`master_main.py`,
+`nrf_bridge_main.py`) and their bench scripts were retired on 2026-12-17;
+they are in git history up to `d126238`. Where this document mentions them,
+it is a record.
+
 ## Goals
 
 - **Self-healing.** A module that can't hear the bridge directly is reached

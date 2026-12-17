@@ -22,8 +22,13 @@ on-board name (for example the entry point becomes `main.py`).
 - `command_interface.py`: SAFE/ARM switch and status LEDs.
 
 **Field module**
-- `field_main.py`: firmware; `field_boot.py` is the `main.py` that loads the
-  compiled bundle.
+- `field_main.py`: firmware (arming, firing, command handlers, main loop);
+  `field_boot.py` is the `main.py` that loads the compiled bundle.
+- `field_config.py` (settings from the board config), `field_store.py`
+  (settings the app saves), `field_hw.py` (pin and ADC helpers),
+  `field_outputs.py` (cue firing and hold times), `field_resistance.py`
+  (continuity scans and calibration). `build_field_mpy_bundle.py` packs
+  them all, with the shared module code, into one `field_main.mpy`.
 - `field_measurement.py`, `adc_scaling.py`: continuity and battery measurement.
 - `shift_register74hc595.py`, `analog_mux74hc4051.py`: output and mux drivers.
 - `field_hardware_test.py`: stand-alone hardware test (no radio).
@@ -36,17 +41,12 @@ on-board name (for example the entry point becomes `main.py`).
 - `nfcp.py`: the Nightfire command protocol.
 - `mesh.py`: mesh radio layer (frame header, duplicate filter, send queue,
   bridge route table).
-- `bridge_radio.py`: bridge frame format and CRC (USB and UART).
+- `bridge_radio.py`: bridge frame format and CRC.
 - `module_link.py`, `module_script.py`, `module_lcd.py`, `module_ota.py`,
   `nrf_module_common.py`: module radio link, script engine, LCD menu, file
   updates, common helpers.
 - `lcd1602_i2c.py`: 16x2 I2C LCD driver.
 - `lcd_button_ui_test.py`: stand-alone LCD and button test.
-
-**ESP32 master** (older touchscreen controller, see `docs/esp32_master.md`)
-- `master_main.py`, `nrf_bridge_main.py` (its UART radio bridge),
-  `display_driver.py`, `ch422g.py`, `sdcard_driver.py`, `adafruit_trellis.py`,
-  `trellis_hardware_test.py`.
 
 `main/main.py` is a placeholder; each install script supplies the real one.
 
@@ -58,7 +58,6 @@ Installed on a board as `nrf_node_config.py` (modules) or `nrf_bridge_config.py`
 | File | Device |
 |---|---|
 | `bridge_usb.py` | USB bridge for the app; defaults for a new bridge |
-| `bridge_esp32_master.py` | The ESP32 master's UART bridge |
 | `field_ms88sfa.py` | Field module, MS88SFA PCB |
 | `field_promicro.py` | Field module, Pro Micro nRF52840 test board |
 | `field_supermini_bench.py` | Older SuperMini 18-channel bench fixture |
@@ -114,7 +113,6 @@ code is in nightfire-app.
 | `command_interface_wiring.md` | Bridge switch and LED wiring, USB status protocol |
 | `field_module_pinout.md`, `field_module_lcd.md` | Field-module pins, LCD and buttons |
 | `mesh_radio_design.md` | Mesh radio design and test results |
-| `esp32_master.md` | The older ESP32 touchscreen master |
 
 ## Not in git
 

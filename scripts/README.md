@@ -20,12 +20,8 @@ script takes `-Port` (PowerShell) or `--port` (Python).
 - `upload_audio_box.ps1`: audio box (`audio_box/`, `-ConfigPath`).
 - `upload_audio_player.ps1`: the audio box's ESP32 player (`audio_box/player/`;
   `-Board esp32|esp32s3` picks the pins).
-- `upload_field_hardware_test.ps1`, `upload_lcd_ui_test.ps1`,
-  `upload_trellis_test.ps1`: stand-alone hardware tests.
-- `upload_esp32_master.ps1`, `upload_esp32_master_bridge.ps1`: the older
-  ESP32 master and its UART bridge.
-- `enter_nrf_bridge_bootloader_via_master.py`: put the ESP32 master's bridge
-  into bootloader mode.
+- `upload_field_hardware_test.ps1`, `upload_lcd_ui_test.ps1`: stand-alone
+  hardware tests.
 - `update_field_firmware_over_usb_master.py`: replace one file on a field
   module over the radio, through the USB bridge.
 
@@ -37,20 +33,22 @@ script takes `-Port` (PowerShell) or `--port` (Python).
   `upload_field_module.ps1`).
 - `build_nrf52840_micropython.ps1`: rebuild the MicroPython image from
   `firmware/micropython/`.
-- `build_module_ota_package.ps1`, `build_bridge_update_package.ps1`: SD-card
-  update packages for the ESP32 master.
 
 ## `tests/`: offline, no hardware
 
 ```powershell
-Get-ChildItem scripts\tests\test_*.py | ForEach-Object { py -3 $_.FullName }
+py -3 scripts\tests\run_all.py
 ```
+
+Each file runs in its own process (the tests swap in fake board modules,
+which would leak between files). Add words to run only matching files:
+`run_all.py mesh ltc`.
 
 ## `bench/`: tests that drive real boards
 
-`test_master_*` need the ESP32 master (`--master COMx`); `test_nrf_*` drive
-nRF boards directly. `test_audio_box_bench.py` drives the audio box through
-a USB bridge (`--port COM12 --box-port COM18`) without arming anything;
+`test_nrf_*` drive nRF boards directly. `test_audio_box_bench.py` drives
+the audio box through a USB bridge (`--port COM12 --box-port COM18`)
+without arming anything;
 `test_audio_box_follow.py` arms one module (igniters off; it checks every
 cue reads open) and has it follow the box.
 

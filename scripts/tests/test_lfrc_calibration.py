@@ -104,7 +104,9 @@ class LfrcTests(unittest.TestCase):
         self.assertIn("self.lfrc = nrf_module_common.LfrcCalibrator()", text)
         service = text.split("def service(self):", 1)[1].split("def ", 1)[0]
         self.assertIn("self.lfrc.service()", service)
-        bundle = (ROOT / "scripts" / "build" / "build_field_mpy_bundle.py").read_text(encoding="utf-8")
+        sys.path.insert(0, str(ROOT / "scripts" / "build"))
+        import build_field_mpy_bundle
+        bundle = build_field_mpy_bundle.build_bundle(str(ROOT / "main"))
         self.assertIn("nrf_module_common.LfrcCalibrator = LfrcCalibrator", bundle)
 
 

@@ -1,3 +1,15 @@
+# Field module firmware: arming, firing and the command handlers.
+#
+# Split into (each bundled into field_main.mpy by build_field_mpy_bundle.py):
+#   field_config.py      settings from nrf_node_config.py
+#   field_store.py       settings the app saves (ids, fire pulse, calibration)
+#   field_hw.py          pin, ADC and NFC-pin helpers
+#   field_outputs.py     cue firing and hold times (CueOutputs)
+#   field_resistance.py  continuity scans and calibration (ResistanceReader)
+#
+# Safety rules kept here: disarm() is the one way to SAFE; every ARM starts
+# from SAFE; firing needs ARMED and no startup fault.
+
 import time
 
 import machine
@@ -5,291 +17,43 @@ import module_ota
 import nrf_module_common
 import nrf_radio
 from analog_mux74hc4051 import HC4051Scanner
-from field_measurement import (
-    BatteryVoltageSensor,
-    ChannelCalibration,
-    ChannelClassifier,
-    ChannelSenseSensor,
-    PretestCueSenseSensor,
-    ResistanceCalibration,
-    STATE_FAULT,
-    STATE_NORMAL,
-    STATE_OPEN,
-)
+from field_config import *
+from field_hw import NullOutputs, ReconfiguringADC, open_pin, release_nfc_pins, switch_external_vcc
+from field_measurement import BatteryVoltageSensor, ChannelCalibration, ChannelClassifier, ChannelSenseSensor, PretestCueSenseSensor
+from field_outputs import CueOutputs
+from field_resistance import *
+from field_store import *
 from module_lcd import DebouncedButton, LcdMenu
 from module_link import ModuleLink, encode_text_field
-from mesh import MESH_DEFAULT_MAX_HOPS, MESH_RADIO_ADDRESS
 from module_script import ScriptEngine
 from nfcp import *
 from machine import I2C, Pin
 from shift_register74hc595 import ShiftRegister74HC59524
 
-try:
-    import nrf_node_config as node_config
-except Exception:
-    node_config = None
+
+APP_FIRMWARE_NAME = "field-module"
+APP_FIRMWARE_VERSION = "0.3.8"
 
 
-RUNTIME_CONFIG_PATH = "field_runtime.bin"
-RUNTIME_CONFIG_MAGIC = b"NFRT\x01"
-RESISTANCE_CALIBRATION_PATH = "field_resistance_cal.bin"
-RESISTANCE_CALIBRATION_MAGIC = b"NFRC\x01"
-RESISTANCE_CALIBRATION_BANK_SIZE = 8
-FIRE_PULSE_PATH = "field_fire_pulse.bin"
-FIRE_PULSE_MAGIC = b"NFFP\x01"
-
-
-def load_crc_payload(path, magic):
-    try:
-        with open(path, "rb") as data_file:
-            data = data_file.read()
-        if len(data) < len(magic) + 2 or data[:len(magic)] != magic:
-            return None
-        if crc16_ccitt(data[:-2]) != int.from_bytes(data[-2:], "big"):
-            return None
-        return data[:-2]
-    except Exception:
-        return None
-
-
-def save_crc_payload(path, payload):
-    data = bytearray(payload)
-    data += crc16_ccitt(data).to_bytes(2, "big")
-    with open(path, "wb") as data_file:
-        data_file.write(data)
-
-
-def load_runtime_config():
-    payload = load_crc_payload(RUNTIME_CONFIG_PATH, RUNTIME_CONFIG_MAGIC)
-    if payload is None or len(payload) != 14:
-        return None
-    return (
-        int.from_bytes(payload[5:9], "big"),
-        int.from_bytes(payload[9:11], "big"),
-        int.from_bytes(payload[11:13], "big"),
-        payload[13],
-    )
-
+# --- Settings the app can change (saved by field_store) ----------------------
 
 RUNTIME_CONFIG = load_runtime_config()
 
-
-def load_resistance_calibration_banks(default=()):
-    data = load_crc_payload(RESISTANCE_CALIBRATION_PATH, RESISTANCE_CALIBRATION_MAGIC)
-    if data is None or len(data) < 6:
-        return tuple(default or ())
-    try:
-        bank_count = int(data[5])
-        index = 6
-        banks = []
-        for _ in range(bank_count):
-            if index >= len(data):
-                return tuple(default or ())
-            point_count = int(data[index])
-            index += 1
-            points = []
-            for _point in range(point_count):
-                if index + 4 > len(data):
-                    return tuple(default or ())
-                adc_mv = int.from_bytes(data[index:index + 2], "big")
-                deci_ohms = int.from_bytes(data[index + 2:index + 4], "big")
-                points.append((adc_mv, deci_ohms))
-                index += 4
-            if points and not ResistanceCalibration(points).is_valid():
-                return tuple(default or ())
-            banks.append(tuple(points))
-        if index != len(data):
-            return tuple(default or ())
-        return tuple(banks)
-    except Exception:
-        return tuple(default or ())
-
-
-def save_resistance_calibration_banks(banks):
-    payload = bytearray(RESISTANCE_CALIBRATION_MAGIC)
-    payload.append(len(banks) & 0xFF)
-    for bank in banks:
-        points = tuple(bank or ())
-        payload.append(len(points) & 0xFF)
-        for adc_mv, deci_ohms in points:
-            payload += (int(adc_mv) & 0xFFFF).to_bytes(2, "big")
-            payload += (int(deci_ohms) & 0xFFFF).to_bytes(2, "big")
-    save_crc_payload(RESISTANCE_CALIBRATION_PATH, payload)
-
-
-APP_FIRMWARE_NAME = "field-module"
-APP_FIRMWARE_VERSION = "0.3.7"
-
-DEFAULT_NETWORK_ID = 0x04D2
-DEFAULT_GROUP_ID = 0x0001
-DEFAULT_CUE_COUNT = 24
-DEFAULT_DEVICE_TYPE = 0x20
-
-RADIO_CHANNEL = RUNTIME_CONFIG[3] if RUNTIME_CONFIG else getattr(node_config, "RADIO_CHANNEL", 90)
-# Mesh radio (docs/mesh_radio_design.md). Pre-mesh firmware used 0x67676767.
-RADIO_ADDRESS = getattr(node_config, "MESH_RADIO_ADDRESS", MESH_RADIO_ADDRESS)
-MESH_MAX_HOPS = getattr(node_config, "MESH_MAX_HOPS", MESH_DEFAULT_MAX_HOPS)
-MESH_RELAY_ENABLED = getattr(node_config, "MESH_RELAY_ENABLED", True)
-RADIO_TX_POWER = 8
-RADIO_RX_TIMEOUT_MS = getattr(node_config, "RADIO_RX_TIMEOUT_MS", 50)
-RADIO_CCA_ENABLED = getattr(node_config, "RADIO_CCA_ENABLED", True)
-RADIO_CCA_MS = getattr(node_config, "RADIO_CCA_MS", 2)
-RADIO_CCA_BUSY_DBM = getattr(node_config, "RADIO_CCA_BUSY_DBM", -85)
-RADIO_CCA_RETRIES = getattr(node_config, "RADIO_CCA_RETRIES", 4)
-RADIO_CCA_BACKOFF_MIN_MS = getattr(node_config, "RADIO_CCA_BACKOFF_MIN_MS", 2)
-RADIO_CCA_BACKOFF_MAX_MS = getattr(node_config, "RADIO_CCA_BACKOFF_MAX_MS", 10)
-
-DISCOVER_BACKOFF_MIN_MS = 250
-DISCOVER_BACKOFF_MAX_MS = 500
-DISCOVER_RESPONSE_REPEATS = 3
-DISCOVER_RESPONSE_GAP_MS = 35
-SCRIPT_MAX_ENTRIES = 192
-SCRIPT_HEARTBEAT_TIMEOUT_MS = 1500
-SCRIPT_TIME_SYNC_VALID_MS = 10000
-BATTERY_PACK_TYPE = getattr(node_config, "BATTERY_PACK_TYPE", "2S")
-BATTERY_MV = getattr(node_config, "BATTERY_MV", 0)
-
-# Board-specific assignments come from nrf_node_config.py. The local
-# MicroPython build addresses P0.nn as nn and P1.nn as 32 + nn.
-BOARD_PINOUT = getattr(node_config, "BOARD_PINOUT", "legacy")
-EXTERNAL_VCC_CONTROL_ENABLED = getattr(node_config, "EXTERNAL_VCC_CONTROL_ENABLED", True)
-EXTERNAL_VCC_CONTROL_PIN = getattr(node_config, "EXTERNAL_VCC_CONTROL_PIN", 13)  # P0.13 board VCC control
-EXTERNAL_VCC_ENABLE_VALUE = getattr(node_config, "EXTERNAL_VCC_ENABLE_VALUE", 1)
-EXTERNAL_VCC_SETTLE_MS = getattr(node_config, "EXTERNAL_VCC_SETTLE_MS", 50)
-
-PRE_TEST_PIN = getattr(node_config, "PRE_TEST_PIN", 9)
-ARM_CONTROL_PIN = getattr(node_config, "ARM_CONTROL_PIN", None)
-ARM_CONTROL_ACTIVE_VALUE = 1 if getattr(node_config, "ARM_CONTROL_ACTIVE_VALUE", 1) else 0
-ARM_VOLTAGE_CHECK_ENABLED = bool(getattr(node_config, "ARM_VOLTAGE_CHECK_ENABLED", True))
-ARM_VOLTAGE_CHECK_SETTLE_MS = int(getattr(node_config, "ARM_VOLTAGE_CHECK_SETTLE_MS", 50))
-ARM_VOLTAGE_CHECK_MIN_MV = int(getattr(node_config, "ARM_VOLTAGE_CHECK_MIN_MV", 500))
-ARM_VOLTAGE_CHECK_SAMPLES = int(getattr(node_config, "ARM_VOLTAGE_CHECK_SAMPLES", 16))
-SAFE_LED_PIN = getattr(node_config, "SAFE_LED_PIN", 10)
-ARM_LED_PIN = getattr(node_config, "ARM_LED_PIN", 11)
-UP_BUTTON_PIN = getattr(node_config, "UP_BUTTON_PIN", 33)      # P1.01 bottom pad
-DOWN_BUTTON_PIN = getattr(node_config, "DOWN_BUTTON_PIN", 34)  # P1.02 bottom pad
-OK_FWD_BUTTON_PIN = getattr(node_config, "OK_FWD_BUTTON_PIN", getattr(node_config, "OK_BUTTON_PIN", None))
-BACK_BUTTON_PIN = getattr(node_config, "BACK_BUTTON_PIN", None)
-BUTTON_ACTIVE_VALUE = 1 if getattr(node_config, "BUTTON_ACTIVE_VALUE", 0) else 0
-BUTTON_INTERNAL_PULL_UP = bool(getattr(node_config, "BUTTON_INTERNAL_PULL_UP", True))
-BATT_CHECK_PIN = getattr(node_config, "BATT_CHECK_PIN", 29)    # P0.29 / D20 / AIN5
-LCD_SDA_PIN = getattr(node_config, "LCD_SDA_PIN", 39)          # P1.07 bottom pad
-LCD_SCL_PIN = getattr(node_config, "LCD_SCL_PIN", 35)          # P1.03 if LCD is fitted later
-LCD_ENABLED = getattr(node_config, "LCD_ENABLED", True)
-LCD_I2C_ID = getattr(node_config, "LCD_I2C_ID", 0)
-LCD_I2C_FREQ = getattr(node_config, "LCD_I2C_FREQ", 100000)
-LCD_ADDRESS = getattr(node_config, "LCD_ADDRESS", None)
-LCD_MAPPING = getattr(node_config, "LCD_MAPPING", "upper")
-LCD_COLS = getattr(node_config, "LCD_COLS", 16)
-LCD_ROWS = getattr(node_config, "LCD_ROWS", 2)
-LCD_REFRESH_MS = getattr(node_config, "LCD_REFRESH_MS", 350)
-LCD_BUTTON_DEBOUNCE_MS = getattr(node_config, "LCD_BUTTON_DEBOUNCE_MS", 80)
-LCD_CONTINUITY_PAGE_SIZE = getattr(node_config, "LCD_CONTINUITY_PAGE_SIZE", 8)
-MASTER_LINK_TIMEOUT_MS = getattr(node_config, "MASTER_LINK_TIMEOUT_MS", 15000)
-
-
-valid_radio_channel = nrf_module_common.valid_radio_channel
-
-HC595_DATA_PIN = getattr(node_config, "HC595_DATA_PIN", 6)     # P0.06 / D1
-HC595_CLOCK_PIN = getattr(node_config, "HC595_CLOCK_PIN", 8)   # P0.08 / D0
-HC595_LATCH_PIN = getattr(node_config, "HC595_LATCH_PIN", 17)  # P0.17 / D2
-HC595_OE_PIN = getattr(node_config, "HC595_OE_PIN", 20)        # P0.20 / D3
-HC595_SRCLR_PIN = getattr(node_config, "HC595_SRCLR_PIN", 22)  # P0.22 / D4
-HC595_Q7S_PIN = getattr(node_config, "HC595_Q7S_PIN", None)
-HC595_CLOCK_DELAY_US = getattr(node_config, "HC595_CLOCK_DELAY_US", 1)
-STARTUP_595_CHAIN_TEST_ENABLED = getattr(node_config, "STARTUP_595_CHAIN_TEST_ENABLED", False)
-HC595_EXPECTED_CHAIN_BITS = getattr(node_config, "HC595_EXPECTED_CHAIN_BITS", 0)
-HC595_CHAIN_TEST_MAX_BITS = getattr(node_config, "HC595_CHAIN_TEST_MAX_BITS", 64)
-
-MUX_S0_PIN = getattr(node_config, "MUX_S0_PIN", 24)            # P0.24 / D5
-MUX_S1_PIN = getattr(node_config, "MUX_S1_PIN", 32)            # P1.00 / D6
-MUX_S2_PIN = getattr(node_config, "MUX_S2_PIN", 36)            # P1.04 / D8
-MUX1_EN_PIN = getattr(node_config, "MUX1_EN_PIN", 38)          # P1.06 / D9
-MUX2_EN_PIN = getattr(node_config, "MUX2_EN_PIN", 47)          # P1.15 / D18
-MUX3_EN_PIN = getattr(node_config, "MUX3_EN_PIN", 45)          # P1.13 / D15
-SENSE_SELECTED_ADC_PIN = getattr(node_config, "SENSE_SELECTED_ADC_PIN", 31)  # P0.31 / D21 / AIN7
-MUX_SETTLE_US = getattr(node_config, "MUX_SETTLE_US", 750)
-MEASUREMENT_METHOD = getattr(node_config, "MEASUREMENT_METHOD", "mux4051")
-SHORT_CHECK_PIN = getattr(node_config, "SHORT_CHECK_PIN", SENSE_SELECTED_ADC_PIN)
-PRETEST_SETTLE_MS = getattr(node_config, "PRETEST_SETTLE_MS", 5)
-PRETEST_OUTPUT_SETTLE_US = getattr(node_config, "PRETEST_OUTPUT_SETTLE_US", MUX_SETTLE_US)
-PRETEST_ADC_SAMPLES = getattr(node_config, "PRETEST_ADC_SAMPLES", 8)
-PRETEST_ADC_SAMPLE_DELAY_US = getattr(node_config, "PRETEST_ADC_SAMPLE_DELAY_US", 150)
-
-
-def valid_fire_pulse_ms(value):
-    return type(value) is int and FIRE_PULSE_MIN_MS <= value <= FIRE_PULSE_MAX_MS
-
-
-def load_fire_pulse_ms(default):
-    """The cue hold time saved by CMD_FIRE_PULSE, else the config value."""
-    data = load_crc_payload(FIRE_PULSE_PATH, FIRE_PULSE_MAGIC)
-    if data is not None and len(data) == len(FIRE_PULSE_MAGIC) + 2:
-        value = int.from_bytes(data[-2:], "big")
-        if valid_fire_pulse_ms(value):
-            return value
-    return default if valid_fire_pulse_ms(default) else 5
-
-
-def save_fire_pulse_ms(value):
-    save_crc_payload(FIRE_PULSE_PATH, FIRE_PULSE_MAGIC + value.to_bytes(2, "big"))
-
-
-# How long a fired cue output is held on. The app can change it over the
-# radio (CMD_FIRE_PULSE); the saved value replaces FIRE_PULSE_MS from config.
-FIRE_PULSE_MIN_MS = 1
-FIRE_PULSE_MAX_MS = 2000
-FIRE_PULSE_MS = load_fire_pulse_ms(int(getattr(node_config, "FIRE_PULSE_MS", 5)))
-LOG_FIRE_EVENTS = getattr(node_config, "LOG_FIRE_EVENTS", False)
-LOG_SCRIPT_EVENTS = getattr(node_config, "LOG_SCRIPT_EVENTS", False)
-BATTERY_ADC_ENABLED = getattr(node_config, "BATTERY_ADC_ENABLED", True)
-ADC_FULL_SCALE_MV = getattr(node_config, "ADC_FULL_SCALE_MV", 3300)
-BATTERY_ADC_FULL_SCALE_MV = getattr(node_config, "BATTERY_ADC_FULL_SCALE_MV", 16800)
-BATTERY_ADC_DIVIDER_RATIO = getattr(
-    node_config,
-    "BATTERY_ADC_DIVIDER_RATIO",
-    float(ADC_FULL_SCALE_MV) / float(BATTERY_ADC_FULL_SCALE_MV),
-)
-CHANNEL_SENSE_DIVIDER_RATIO = getattr(node_config, "CHANNEL_SENSE_DIVIDER_RATIO", 22.0 / 122.0)
-ADC_SAMPLES = getattr(node_config, "ADC_SAMPLES", 8)
-ADC_SAMPLE_DELAY_US = getattr(node_config, "ADC_SAMPLE_DELAY_US", 150)
-CHANNEL_OPEN_MAX_FRACTION = getattr(
-    node_config,
-    "CHANNEL_OPEN_MAX_FRACTION",
-    getattr(node_config, "CHANNEL_FAULT_MAX_FRACTION", 0.05),
-)
-CHANNEL_SHORT_MIN_FRACTION = getattr(
-    node_config,
-    "CHANNEL_SHORT_MIN_FRACTION",
-    getattr(node_config, "CHANNEL_NORMAL_MIN_FRACTION", getattr(node_config, "CHANNEL_OPEN_MIN_FRACTION", 0.80)),
-)
-CHANNEL_INVALID_IS_OPEN = getattr(node_config, "CHANNEL_INVALID_IS_OPEN", True)
-CHANNEL_OPEN_MIN_FRACTION = getattr(node_config, "CHANNEL_OPEN_MIN_FRACTION", None)
-RESISTANCE_CALIBRATION_POINTS = getattr(node_config, "RESISTANCE_CALIBRATION_POINTS", ())
-RESISTANCE_SHORT_MAX_DECI_OHM = int(
-    getattr(node_config, "RESISTANCE_SHORT_MAX_DECI_OHM", 0)
-)
-RESISTANCE_CALIBRATION_BANKS = load_resistance_calibration_banks()
-
-CONT_STATUS_OK = 0x00
-CONT_STATUS_BATTERY_INVALID = 0x01
-CONT_STATUS_ADC_INVALID = 0x02
-CONT_STATUS_FAULT_DETECTED = 0x04
 
 def get_default_unique_id():
     return nrf_module_common.get_default_unique_id(0x52840001)
 
 
+RADIO_CHANNEL = RUNTIME_CONFIG[3] if RUNTIME_CONFIG else getattr(node_config, "RADIO_CHANNEL", 90)
 CONFIG_UNIQUE_ID = RUNTIME_CONFIG[0] if RUNTIME_CONFIG else getattr(node_config, "UNIQUE_ID", 0)
 GROUP_ID = RUNTIME_CONFIG[1] if RUNTIME_CONFIG else getattr(node_config, "GROUP_ID", DEFAULT_GROUP_ID)
 UNIQUE_ID = (CONFIG_UNIQUE_ID & 0xFFFFFFFF) or get_default_unique_id()
-CUE_COUNT = int(getattr(node_config, "CUE_COUNT", DEFAULT_CUE_COUNT))
-if CUE_COUNT < 1:
-    CUE_COUNT = 1
-if CUE_COUNT > DEFAULT_CUE_COUNT:
-    CUE_COUNT = DEFAULT_CUE_COUNT
-DEVICE_TYPE = DEFAULT_DEVICE_TYPE
 NETWORK_ID = RUNTIME_CONFIG[2] if RUNTIME_CONFIG else getattr(node_config, "NETWORK_ID", DEFAULT_NETWORK_ID)
+RESISTANCE_CALIBRATION_BANKS = load_resistance_calibration_banks()
+
+
+# --- Module state --------------------------------------------------------------
+
 ARMED = False
 arm_check_error = ""
 arm_check_mv = None
@@ -297,15 +61,9 @@ STARTUP_FAULT = False
 STARTUP_FAULT_REASON = ""
 STARTUP_595_CHAIN_RESULT = None
 
-fire_out_mask = 0
-fire_deadlines = [0] * CUE_COUNT
-last_fire_mask = 0
-last_fire_seq = 0
-last_fire_ms = 0
 last_cont_status = CONT_STATUS_OK
 last_cont_open_mask = None
 last_cont_ms = 0
-
 
 
 class FieldNode:
@@ -385,15 +143,7 @@ class FieldNode:
     def scan_continuity(self):
         try:
             unit, status, values = read_resistance_values()
-            open_mask = 0
-            for index, value in enumerate(values):
-                if value in (RESISTANCE_VALUE_OPEN, RESISTANCE_VALUE_INVALID):
-                    open_mask |= 1 << index
-                elif (
-                    unit == RESISTANCE_UNIT_DECI_OHM and
-                    int(value) <= RESISTANCE_SHORT_MAX_DECI_OHM
-                ):
-                    open_mask |= 1 << index
+            open_mask = open_mask_from_resistance(unit, values, RESISTANCE_SHORT_MAX_DECI_OHM)
             set_last_continuity(status, open_mask)
             print("LCD RES status=0x%02X open_mask=0x%06X" % (status, open_mask))
         except Exception as e:
@@ -447,95 +197,15 @@ def record_startup_fault(reason):
     print("STARTUP FAULT:", STARTUP_FAULT_REASON)
 
 
-class NullOutputs:
-    def __init__(self, reason):
-        self.reason = str(reason or "outputs unavailable")
-
-    def begin(self, enable_outputs=False):
-        pass
-
-    def set_enabled(self, enabled):
-        pass
-
-    def clear_storage(self):
-        pass
-
-    def clear(self):
-        pass
-
-    def digitalWriteMask(self, mask):
-        raise RuntimeError(self.reason)
-
-    def detect_chain_bits(self, max_bits=None):
-        return {
-            "valid": False,
-            "chain_bits": 0,
-            "registers": 0,
-            "cue_slots": 0,
-            "error": self.reason,
-        }
-
-
-class NullPin:
-    def __init__(self, fallback=0):
-        self._value = fallback
-
-    def value(self, new_value=None):
-        if new_value is None:
-            return self._value
-        self._value = 1 if new_value else 0
-        return self._value
-
-
 def make_pin(pin_id, mode, pull=None, value=None, name="pin"):
-    try:
-        if pull is not None:
-            return Pin(pin_id, mode, pull)
-        if value is not None:
-            return Pin(pin_id, mode, value=value)
-        return Pin(pin_id, mode)
-    except Exception as e:
-        record_startup_fault("%s P%s init failed: %s" % (name, str(pin_id), str(e)))
-        return NullPin(1 if mode == Pin.IN else 0)
+    return open_pin(pin_id, mode, pull, value, name, record_startup_fault)
 
 
-def release_nfc_pins(pins):
-    """P0.09 and P0.10 are the NFC antenna pins: they work as GPIO only once
-    UICR.NFCPINS bit 0 is cleared (the Pro Micro uses them for ARM_CONTROL
-    and BACK). Clears it once, then restarts so the setting takes effect.
-    Writing 0 to a UICR bit needs no erase; only a full chip erase sets it
-    back."""
-    if 9 not in pins and 10 not in pins:
-        return
-    try:
-        from machine import mem32
-    except ImportError:
-        return
-    uicr_nfcpins = 0x1000120C
-    nvmc_ready = 0x4001E400
-    nvmc_config = 0x4001E504
-    if not mem32[uicr_nfcpins] & 1:
-        return
-    print("NFC pins: switching P0.09/P0.10 to GPIO, then restarting")
-    try:
-        mem32[nvmc_config] = 1          # write enable
-        while not mem32[nvmc_ready]:
-            pass
-        mem32[uicr_nfcpins] = 0xFFFFFFFE
-        while not mem32[nvmc_ready]:
-            pass
-    finally:
-        mem32[nvmc_config] = 0          # read only
-    if mem32[uicr_nfcpins] & 1:
-        # Never restart in a loop: report it and carry on.
-        record_startup_fault("NFC pins still enabled; P0.09/P0.10 unusable")
-        return
-    time.sleep_ms(50)
-    machine.reset()
-
+# --- Hardware --------------------------------------------------------------------
 
 release_nfc_pins((ARM_CONTROL_PIN, BACK_BUTTON_PIN, OK_FWD_BUTTON_PIN, UP_BUTTON_PIN,
-                  DOWN_BUTTON_PIN, SAFE_LED_PIN, ARM_LED_PIN, PRE_TEST_PIN))
+                  DOWN_BUTTON_PIN, SAFE_LED_PIN, ARM_LED_PIN, PRE_TEST_PIN),
+                 record_startup_fault)
 
 safe_led = make_pin(SAFE_LED_PIN, Pin.OUT, value=1, name="safe led")
 arm_led = make_pin(ARM_LED_PIN, Pin.OUT, value=0, name="arm led")
@@ -571,57 +241,24 @@ except Exception as e:
     lcd_i2c = None
     print("LCD I2C init skipped:", e)
 
-
-class ReconfiguringADC:
-    """Reselect an nRF SAADC input before every sample.
-
-    The nRF MicroPython port shares SAADC configuration between ADC objects.
-    Without reselection, alternating battery and continuity reads can return
-    the value from whichever input was configured most recently.
-    """
-
-    def __init__(self, pin):
-        self.pin = pin
-
-    def read_u16(self):
-        try:
-            adc = machine.ADC(Pin(self.pin))
-        except Exception:
-            adc = machine.ADC(self.pin)
-        return adc.read_u16()
-
-
-def make_adc(pin):
-    return ReconfiguringADC(pin)
-
-
 try:
-    battery_adc = make_adc(BATT_CHECK_PIN) if BATTERY_ADC_ENABLED else None
+    battery_adc = ReconfiguringADC(BATT_CHECK_PIN) if BATTERY_ADC_ENABLED else None
 except Exception as e:
     battery_adc = None
     print("Battery ADC init failed:", e)
 
 try:
-    sense_adc_pin = SHORT_CHECK_PIN if MEASUREMENT_METHOD == "pretest_selected_cue_short_check" else SENSE_SELECTED_ADC_PIN
-    sense_adc = make_adc(sense_adc_pin)
+    sense_adc = ReconfiguringADC(SHORT_CHECK_PIN if PRETEST_METHOD else SENSE_SELECTED_ADC_PIN)
 except Exception as e:
     sense_adc = None
     print("Channel sense ADC init failed:", e)
 
 
-def set_external_vcc(enabled):
-    if not EXTERNAL_VCC_CONTROL_ENABLED:
-        return None
-
-    value = EXTERNAL_VCC_ENABLE_VALUE if enabled else 1 - EXTERNAL_VCC_ENABLE_VALUE
-    pin = Pin(EXTERNAL_VCC_CONTROL_PIN, Pin.OUT, value=value)
-    if enabled and EXTERNAL_VCC_SETTLE_MS:
-        time.sleep_ms(EXTERNAL_VCC_SETTLE_MS)
-    return pin
-
-
 try:
-    external_vcc = set_external_vcc(True)
+    external_vcc = (
+        switch_external_vcc(True, EXTERNAL_VCC_CONTROL_PIN, EXTERNAL_VCC_ENABLE_VALUE, EXTERNAL_VCC_SETTLE_MS)
+        if EXTERNAL_VCC_CONTROL_ENABLED else None
+    )
 except Exception as e:
     external_vcc = None
     record_startup_fault("external VCC control init failed: " + str(e))
@@ -643,8 +280,10 @@ except Exception as e:
     outputs = NullOutputs("74HC595 init failed: " + str(e))
     record_startup_fault(outputs.reason)
 
+cues = CueOutputs(outputs, CUE_COUNT, load_fire_pulse_ms(CONFIG_FIRE_PULSE_MS), LOG_FIRE_EVENTS)
+
 scanner = None
-if MEASUREMENT_METHOD != "pretest_selected_cue_short_check":
+if not PRETEST_METHOD:
     try:
         scanner = HC4051Scanner(
             s0_pin=MUX_S0_PIN,
@@ -665,8 +304,7 @@ battery_sensor = BatteryVoltageSensor(
     samples=ADC_SAMPLES,
     sample_delay_us=ADC_SAMPLE_DELAY_US,
 )
-channel_calibration = ChannelCalibration(CHANNEL_SENSE_DIVIDER_RATIO)
-if MEASUREMENT_METHOD == "pretest_selected_cue_short_check":
+if PRETEST_METHOD:
     channel_sensor = PretestCueSenseSensor(
         outputs,
         pre_test,
@@ -681,16 +319,23 @@ else:
     channel_sensor = ChannelSenseSensor(
         scanner,
         sense_adc,
-        channel_calibration,
+        ChannelCalibration(CHANNEL_SENSE_DIVIDER_RATIO),
         adc_full_scale_mv=ADC_FULL_SCALE_MV,
         samples=ADC_SAMPLES,
         sample_delay_us=ADC_SAMPLE_DELAY_US,
     )
-channel_classifier = ChannelClassifier(
-    open_max_fraction=CHANNEL_OPEN_MAX_FRACTION,
-    short_min_fraction=CHANNEL_SHORT_MIN_FRACTION,
-    invalid_is_open=CHANNEL_INVALID_IS_OPEN,
-    open_min_fraction=CHANNEL_OPEN_MIN_FRACTION,
+resistance = ResistanceReader(
+    battery_sensor,
+    channel_sensor,
+    ChannelClassifier(
+        open_max_fraction=CHANNEL_OPEN_MAX_FRACTION,
+        short_min_fraction=CHANNEL_SHORT_MIN_FRACTION,
+        invalid_is_open=CHANNEL_INVALID_IS_OPEN,
+        open_min_fraction=CHANNEL_OPEN_MIN_FRACTION,
+    ),
+    CUE_COUNT,
+    RESISTANCE_CALIBRATION_POINTS,
+    BATTERY_MV,
 )
 
 
@@ -712,14 +357,11 @@ def read_battery_mv():
     return int(reading.get("battery_mv") or 0)
 
 
+# --- Saved ids -------------------------------------------------------------------
+
 def save_runtime_config():
     try:
-        payload = bytearray(RUNTIME_CONFIG_MAGIC)
-        payload += (CONFIG_UNIQUE_ID & 0xFFFFFFFF).to_bytes(4, "big")
-        payload += (GROUP_ID & 0xFFFF).to_bytes(2, "big")
-        payload += (NETWORK_ID & 0xFFFF).to_bytes(2, "big")
-        payload.append(RADIO_CHANNEL & 0xFF)
-        save_crc_payload(RUNTIME_CONFIG_PATH, payload)
+        save_runtime_config_values(CONFIG_UNIQUE_ID, GROUP_ID, NETWORK_ID, RADIO_CHANNEL)
         return True
     except Exception as e:
         print("Runtime config save failed:", e)
@@ -739,6 +381,8 @@ def persist_runtime_change(previous):
     UNIQUE_ID = CONFIG_UNIQUE_ID or get_default_unique_id()
     return False
 
+
+# --- Arming ------------------------------------------------------------------------
 
 def set_armed_outputs(armed):
     if armed and STARTUP_FAULT:
@@ -799,10 +443,7 @@ def check_arm_voltage():
 
 
 def clear_fire_outputs():
-    global fire_out_mask
-
-    fire_out_mask = 0
-    outputs.clear()
+    cues.clear()
 
 
 def disarm(reason=None):
@@ -821,26 +462,39 @@ def disarm(reason=None):
         print(reason)
 
 
-def disable_measurement_frontend():
-    if scanner is not None:
-        scanner.disable_all()
+def handle_arm(pkt):
+    global ARMED, arm_check_error
+
+    disarm()        # every arm starts from SAFE, even a re-arm
+    if STARTUP_FAULT:
+        link.nack(pkt, CMD_ARM, NACK_INTERNAL_ERROR)
+        print("ARM rejected - startup fault:", STARTUP_FAULT_REASON)
+        return
+
+    if not check_arm_voltage():
+        measured = "--" if arm_check_mv is None else str(int(arm_check_mv))
+        arm_check_error = "arm voltage %smV" % measured
+        disarm()    # the check left ARM_CONTROL on
+        link.nack(pkt, CMD_ARM, NACK_INTERNAL_ERROR)
+        print(
+            "ARM rejected - SHORT_CHECK %smV below %dmV" %
+            (measured, ARM_VOLTAGE_CHECK_MIN_MV)
+        )
+        return
+
+    arm_check_error = ""
+    ARMED = True
+    set_armed_outputs(True)
+    link.ack(pkt, CMD_ARM)
+    print("ARMED - SHORT_CHECK %dmV" % int(arm_check_mv or 0))
 
 
-def begin_resistance_measurement():
-    if fire_out_mask or script.running:
-        raise RuntimeError("resistance scan blocked while firing")
-
-    restore_armed_outputs = bool(ARMED)
-    if restore_armed_outputs:
-        set_armed_outputs(False)
-    return restore_armed_outputs
+def check_master_link_failsafe():
+    if ARMED and link.master_link_lost(MASTER_LINK_TIMEOUT_MS):
+        disarm("DISARMED - master link timeout")
 
 
-def end_resistance_measurement(restore_armed_outputs):
-    disable_measurement_frontend()
-    if restore_armed_outputs and ARMED:
-        set_armed_outputs(True)
-
+# --- Startup self-tests ----------------------------------------------------------
 
 def detect_output_chain(max_bits=64):
     result = outputs.detect_chain_bits(max_bits)
@@ -896,267 +550,13 @@ def run_startup_self_tests():
     return True
 
 
-def poll_fire_outputs():
-    global fire_out_mask
-
-    if not fire_out_mask:
-        return
-
-    now = time.ticks_ms()
-    old_mask = fire_out_mask
-    for i in range(CUE_COUNT):
-        bit = 1 << i
-        if fire_out_mask & bit and time.ticks_diff(now, fire_deadlines[i]) >= 0:
-            fire_out_mask &= ~bit
-
-    if fire_out_mask != old_mask:
-        outputs.digitalWriteMask(fire_out_mask)
-
-
-def fire_wait_ms(default_ms):
-    """Cap a blocking radio wait so an active cue is switched off on time
-    instead of being held for the whole receive timeout."""
-    if not fire_out_mask:
-        return default_ms
-    now = time.ticks_ms()
-    wait = default_ms
-    for i in range(CUE_COUNT):
-        if fire_out_mask & (1 << i):
-            wait = min(wait, time.ticks_diff(fire_deadlines[i], now))
-    return wait if wait > 1 else 1
-
-
-def handle_fire_pulse(pkt):
-    """CMD_FIRE_PULSE: empty reads the cue hold time; two bytes (ms, big
-    endian) set and save it. Both reply CMD_FIRE_PULSE_RSP with the value."""
-    global FIRE_PULSE_MS
-
-    data = pkt.get("data", b"")
-    if data:
-        if len(data) != 2:
-            link.nack(pkt, CMD_FIRE_PULSE, NACK_BAD_LENGTH)
-            return
-        if ARMED:
-            link.nack(pkt, CMD_FIRE_PULSE, NACK_REJECTED_ARMED)
-            return
-        if script.running or fire_out_mask:
-            link.nack(pkt, CMD_FIRE_PULSE, NACK_BUSY)
-            return
-        value = int.from_bytes(data, "big")
-        if not valid_fire_pulse_ms(value):
-            link.nack(pkt, CMD_FIRE_PULSE, NACK_INVALID_VALUE)
-            return
-        if value != FIRE_PULSE_MS:
-            try:
-                save_fire_pulse_ms(value)
-            except Exception as e:
-                print("Fire pulse save failed:", e)
-                link.nack(pkt, CMD_FIRE_PULSE, NACK_INTERNAL_ERROR)
-                return
-            FIRE_PULSE_MS = value
-            print("FIRE PULSE %dms" % value)
-    link.respond(CMD_FIRE_PULSE_RSP, FIRE_PULSE_MS.to_bytes(2, "big"))
-
-
-def build_output_status_payload():
-    flags = 0
-    if ARMED:
-        flags |= 0x01
-    if script.running:
-        flags |= 0x02
-    if STARTUP_FAULT:
-        flags |= 0x04
-    try:
-        if outputs.is_enabled():
-            flags |= 0x08
-    except Exception:
-        pass
-    age_ms = 0xFFFF
-    if last_fire_seq:
-        age_ms = max(0, min(0xFFFE, time.ticks_diff(time.ticks_ms(), last_fire_ms)))
-    loaded = 0xFFFF if script.id_loaded is None else script.id_loaded & 0xFFFF
-    return bytes((1, flags, CUE_COUNT & 0xFF)) + (
-        (fire_out_mask & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big") +
-        (last_fire_mask & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big") +
-        (last_fire_seq & 0xFFFFFFFF).to_bytes(4, "big") +
-        (age_ms & 0xFFFF).to_bytes(2, "big") +
-        loaded.to_bytes(2, "big")
-    )
-
-
-def build_resistance_payload(unit, status, values):
-    payload = bytearray((
-        RESISTANCE_PAYLOAD_VERSION,
-        int(unit) & 0xFF,
-        CUE_COUNT & 0xFF,
-        int(status) & 0xFF,
-    ))
-    for value in values:
-        payload += (int(value) & 0xFFFF).to_bytes(2, "big")
-    return bytes(payload)
-
-
-def read_resistance_values(force_raw_adc=False):
-    if STARTUP_FAULT:
-        raise RuntimeError("startup fault: " + STARTUP_FAULT_REASON)
-
-    battery = battery_sensor.read()
-    battery_mv = battery.get("battery_mv")
-    status = CONT_STATUS_OK
-    if not battery.get("valid"):
-        status |= CONT_STATUS_BATTERY_INVALID
-        battery_mv = int(BATTERY_MV or 0)
-
-    default_calibration = ResistanceCalibration(RESISTANCE_CALIBRATION_POINTS or ())
-    calibrated = default_calibration.is_valid() and not force_raw_adc
-    unit = RESISTANCE_UNIT_DECI_OHM if calibrated else RESISTANCE_UNIT_ADC_MV
-    bank_calibrations = []
-    if calibrated:
-        for points in RESISTANCE_CALIBRATION_BANKS:
-            calibration = ResistanceCalibration(points)
-            bank_calibrations.append(
-                calibration if calibration.is_valid() else default_calibration
-            )
-
-    values = []
-    restore_armed_outputs = begin_resistance_measurement()
-    try:
-        for cue_index in range(CUE_COUNT):
-            reading = channel_sensor.read_channel(cue_index + 1, battery_mv)
-            state = channel_classifier.classify(reading)
-            if not reading.get("valid"):
-                status |= CONT_STATUS_ADC_INVALID
-                values.append(RESISTANCE_VALUE_INVALID)
-                continue
-            if state == STATE_OPEN:
-                values.append(RESISTANCE_VALUE_OPEN)
-                continue
-
-            value = reading.get("adc_mv")
-            if calibrated:
-                bank_index = cue_index // RESISTANCE_CALIBRATION_BANK_SIZE
-                calibration = (
-                    bank_calibrations[bank_index]
-                    if bank_index < len(bank_calibrations)
-                    else default_calibration
-                )
-                value = calibration.deci_ohms_from_adc_mv(value)
-
-            if value is None:
-                values.append(RESISTANCE_VALUE_INVALID)
-            else:
-                values.append(max(0, min(0xFFFD, int(value))))
-    finally:
-        end_resistance_measurement(restore_armed_outputs)
-
-    return unit, status, values
-
-
-def handle_resistance(pkt):
-    if STARTUP_FAULT:
-        link.nack(pkt, CMD_RESISTANCE_REQ, NACK_INTERNAL_ERROR)
-        return
-
-    try:
-        data = pkt.get("data", b"")
-        if len(data) > 1:
-            link.nack(pkt, CMD_RESISTANCE_REQ, NACK_BAD_LENGTH)
-            return
-        force_raw_adc = bool(data and data[0] == RESISTANCE_REQUEST_RAW_ADC)
-        unit, status, values = read_resistance_values(force_raw_adc)
-        payload = build_resistance_payload(unit, status, values)
-        link.respond(CMD_RESISTANCE_RSP, payload)
-        print("RES unit=%d status=0x%02X values=%s" % (unit, status, str(values)))
-    except Exception as e:
-        print("RES error:", e)
-        link.nack(pkt, CMD_RESISTANCE_REQ, NACK_INTERNAL_ERROR)
-
-
-def handle_set_resistance_calibration(pkt):
-    global RESISTANCE_CALIBRATION_BANKS
-
-    data = pkt.get("data", b"")
-    if ARMED:
-        link.nack(pkt, CMD_SET_RESISTANCE_CAL, NACK_REJECTED_ARMED)
-        return
-    if len(data) < 3 or data[0] != RESISTANCE_CALIBRATION_VERSION:
-        link.nack(pkt, CMD_SET_RESISTANCE_CAL, NACK_BAD_LENGTH)
-        return
-
-    bank_index = int(data[1])
-    point_count = int(data[2])
-    bank_count = (
-        CUE_COUNT + RESISTANCE_CALIBRATION_BANK_SIZE - 1
-    ) // RESISTANCE_CALIBRATION_BANK_SIZE
-    if (
-        bank_index >= bank_count or
-        point_count < 2 or
-        point_count > RESISTANCE_CALIBRATION_BANK_SIZE
-    ):
-        link.nack(pkt, CMD_SET_RESISTANCE_CAL, NACK_INVALID_VALUE)
-        return
-    if len(data) != 3 + point_count * 4:
-        link.nack(pkt, CMD_SET_RESISTANCE_CAL, NACK_BAD_LENGTH)
-        return
-
-    points = []
-    offset = 3
-    for _ in range(point_count):
-        adc_mv = int.from_bytes(data[offset:offset + 2], "big")
-        deci_ohms = int.from_bytes(data[offset + 2:offset + 4], "big")
-        points.append((adc_mv, deci_ohms))
-        offset += 4
-
-    points.sort(key=lambda point: point[0])
-    if not ResistanceCalibration(points).is_valid():
-        link.nack(pkt, CMD_SET_RESISTANCE_CAL, NACK_INVALID_VALUE)
-        return
-
-    banks = list(RESISTANCE_CALIBRATION_BANKS or ())
-    while len(banks) < bank_count:
-        banks.append(())
-    banks[bank_index] = tuple(points)
-    updated_banks = tuple(banks)
-    try:
-        save_resistance_calibration_banks(updated_banks)
-    except Exception as e:
-        print("Resistance calibration save failed:", e)
-        link.nack(pkt, CMD_SET_RESISTANCE_CAL, NACK_INTERNAL_ERROR)
-        return
-    RESISTANCE_CALIBRATION_BANKS = updated_banks
-    link.ack(pkt, CMD_SET_RESISTANCE_CAL)
-    print("RES CAL bank=%d points=%s" % (bank_index + 1, str(points)))
-
+# --- Firing ------------------------------------------------------------------------
 
 def fire_mask(mask):
-    global fire_out_mask, last_fire_mask, last_fire_seq, last_fire_ms
-
     if STARTUP_FAULT:
         clear_fire_outputs()
         return NACK_INTERNAL_ERROR
-
-    mask &= (1 << CUE_COUNT) - 1
-    if not mask:
-        return ACK_OK
-
-    if LOG_FIRE_EVENTS:
-        print("FIRE mask=0x%06X pulse=%dms" % (mask, FIRE_PULSE_MS))
-
-    try:
-        end_ms = time.ticks_add(time.ticks_ms(), FIRE_PULSE_MS)
-        for i in range(CUE_COUNT):
-            if mask & (1 << i):
-                fire_deadlines[i] = end_ms
-        fire_out_mask |= mask
-        outputs.digitalWriteMask(fire_out_mask)
-        last_fire_mask = mask
-        last_fire_seq = (last_fire_seq + 1) & 0xFFFFFFFF
-        last_fire_ms = time.ticks_ms()
-        return ACK_OK
-    except Exception as e:
-        clear_fire_outputs()
-        print("FIRE error:", e)
-        return NACK_INTERNAL_ERROR
+    return cues.fire(mask)
 
 
 def handle_fire(pkt):
@@ -1179,10 +579,144 @@ def handle_fire(pkt):
         link.nack(pkt, CMD_FIRE, code)
 
 
-def check_master_link_failsafe():
-    if ARMED and link.master_link_lost(MASTER_LINK_TIMEOUT_MS):
-        disarm("DISARMED - master link timeout")
+def handle_fire_pulse(pkt):
+    """CMD_FIRE_PULSE: empty reads the cue hold time; two bytes (ms, big
+    endian) set and save it. Both reply CMD_FIRE_PULSE_RSP with the value."""
+    data = pkt.get("data", b"")
+    if data:
+        if len(data) != 2:
+            link.nack(pkt, CMD_FIRE_PULSE, NACK_BAD_LENGTH)
+            return
+        if ARMED:
+            link.nack(pkt, CMD_FIRE_PULSE, NACK_REJECTED_ARMED)
+            return
+        if script.running or cues.mask:
+            link.nack(pkt, CMD_FIRE_PULSE, NACK_BUSY)
+            return
+        value = int.from_bytes(data, "big")
+        if not valid_fire_pulse_ms(value):
+            link.nack(pkt, CMD_FIRE_PULSE, NACK_INVALID_VALUE)
+            return
+        if value != cues.pulse_ms:
+            try:
+                save_fire_pulse_ms(value)
+            except Exception as e:
+                print("Fire pulse save failed:", e)
+                link.nack(pkt, CMD_FIRE_PULSE, NACK_INTERNAL_ERROR)
+                return
+            cues.pulse_ms = value
+            print("FIRE PULSE %dms" % value)
+    link.respond(CMD_FIRE_PULSE_RSP, cues.pulse_ms.to_bytes(2, "big"))
 
+
+def build_output_status_payload():
+    flags = 0
+    if ARMED:
+        flags |= 0x01
+    if script.running:
+        flags |= 0x02
+    if STARTUP_FAULT:
+        flags |= 0x04
+    try:
+        if outputs.is_enabled():
+            flags |= 0x08
+    except Exception:
+        pass
+    age_ms = 0xFFFF
+    if cues.last_seq:
+        age_ms = max(0, min(0xFFFE, time.ticks_diff(time.ticks_ms(), cues.last_ms)))
+    loaded = 0xFFFF if script.id_loaded is None else script.id_loaded & 0xFFFF
+    return bytes((1, flags, CUE_COUNT & 0xFF)) + (
+        (cues.mask & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big") +
+        (cues.last_mask & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big") +
+        (cues.last_seq & 0xFFFFFFFF).to_bytes(4, "big") +
+        (age_ms & 0xFFFF).to_bytes(2, "big") +
+        loaded.to_bytes(2, "big")
+    )
+
+
+# --- Resistance --------------------------------------------------------------------
+
+def disable_measurement_frontend():
+    if scanner is not None:
+        scanner.disable_all()
+
+
+def begin_resistance_measurement():
+    if cues.mask or script.running:
+        raise RuntimeError("resistance scan blocked while firing")
+
+    restore_armed_outputs = bool(ARMED)
+    if restore_armed_outputs:
+        set_armed_outputs(False)
+    return restore_armed_outputs
+
+
+def end_resistance_measurement(restore_armed_outputs):
+    disable_measurement_frontend()
+    if restore_armed_outputs and ARMED:
+        set_armed_outputs(True)
+
+
+def read_resistance_values(force_raw_adc=False):
+    if STARTUP_FAULT:
+        raise RuntimeError("startup fault: " + STARTUP_FAULT_REASON)
+    return resistance.read(
+        RESISTANCE_CALIBRATION_BANKS,
+        force_raw_adc,
+        begin_resistance_measurement,
+        end_resistance_measurement,
+    )
+
+
+def handle_resistance(pkt):
+    if STARTUP_FAULT:
+        link.nack(pkt, CMD_RESISTANCE_REQ, NACK_INTERNAL_ERROR)
+        return
+
+    try:
+        data = pkt.get("data", b"")
+        if len(data) > 1:
+            link.nack(pkt, CMD_RESISTANCE_REQ, NACK_BAD_LENGTH)
+            return
+        force_raw_adc = bool(data and data[0] == RESISTANCE_REQUEST_RAW_ADC)
+        unit, status, values = read_resistance_values(force_raw_adc)
+        payload = build_resistance_payload(unit, status, values, CUE_COUNT)
+        link.respond(CMD_RESISTANCE_RSP, payload)
+        print("RES unit=%d status=0x%02X values=%s" % (unit, status, str(values)))
+    except Exception as e:
+        print("RES error:", e)
+        link.nack(pkt, CMD_RESISTANCE_REQ, NACK_INTERNAL_ERROR)
+
+
+def handle_set_resistance_calibration(pkt):
+    global RESISTANCE_CALIBRATION_BANKS
+
+    if ARMED:
+        link.nack(pkt, CMD_SET_RESISTANCE_CAL, NACK_REJECTED_ARMED)
+        return
+    bank_index, points, error = parse_calibration_bank(pkt.get("data", b""), CUE_COUNT)
+    if error is not None:
+        link.nack(pkt, CMD_SET_RESISTANCE_CAL, error)
+        return
+
+    banks = list(RESISTANCE_CALIBRATION_BANKS or ())
+    while len(banks) < resistance_bank_count(CUE_COUNT):
+        banks.append(())
+    banks[bank_index] = tuple(points)
+    updated_banks = tuple(banks)
+    try:
+        save_resistance_calibration_banks(updated_banks)
+    except Exception as e:
+        print("Resistance calibration save failed:", e)
+        link.nack(pkt, CMD_SET_RESISTANCE_CAL, NACK_INTERNAL_ERROR)
+        return
+    RESISTANCE_CALIBRATION_BANKS = updated_banks
+    link.ack(pkt, CMD_SET_RESISTANCE_CAL)
+    print("RES CAL bank=%d points=%s" % (bank_index + 1, str(points)))
+
+
+# --- Commands and main loop ----------------------------------------------------------
 
 def init_lcd_ui():
     if not LCD_ENABLED or lcd_i2c is None:
@@ -1197,33 +731,6 @@ def init_lcd_ui():
     if back_button is not None:
         buttons.append(("back", DebouncedButton(back_button, LCD_BUTTON_DEBOUNCE_MS, BUTTON_ACTIVE_VALUE)))
     lcd.open(lcd_i2c, LCD_ADDRESS, LCD_MAPPING, "Nightfire Field", buttons)
-
-
-def handle_arm(pkt):
-    global ARMED, arm_check_error
-
-    disarm()        # every arm starts from SAFE, even a re-arm
-    if STARTUP_FAULT:
-        link.nack(pkt, CMD_ARM, NACK_INTERNAL_ERROR)
-        print("ARM rejected - startup fault:", STARTUP_FAULT_REASON)
-        return
-
-    if not check_arm_voltage():
-        measured = "--" if arm_check_mv is None else str(int(arm_check_mv))
-        arm_check_error = "arm voltage %smV" % measured
-        disarm()    # the check left ARM_CONTROL on
-        link.nack(pkt, CMD_ARM, NACK_INTERNAL_ERROR)
-        print(
-            "ARM rejected - SHORT_CHECK %smV below %dmV" %
-            (measured, ARM_VOLTAGE_CHECK_MIN_MV)
-        )
-        return
-
-    arm_check_error = ""
-    ARMED = True
-    set_armed_outputs(True)
-    link.ack(pkt, CMD_ARM)
-    print("ARMED - SHORT_CHECK %dmV" % int(arm_check_mv or 0))
 
 
 def handle(pkt):
@@ -1269,15 +776,7 @@ def handle_radio_payload(payload):
     link.receive(payload, handle)
 
 
-def setup():
-    init_lcd_ui()
-    set_armed_outputs(False)
-    run_startup_self_tests()
-    radio_ready = link.init_radio()
-    # Holding UP at power-up starts pairing with a bridge.
-    if DebouncedButton(up_button, LCD_BUTTON_DEBOUNCE_MS, BUTTON_ACTIVE_VALUE, irq=False).held_for(1000):
-        radio_ready = link.start_pairing()
-        lcd.show_pairing()
+def print_startup_summary():
     print(
         "Nightfire nRF52840 field module board=%s uid=0x%08X group=0x%04X net=0x%04X channel=%d" %
         (BOARD_PINOUT, UNIQUE_ID, GROUP_ID, NETWORK_ID, RADIO_CHANNEL)
@@ -1305,7 +804,7 @@ def setup():
         )
     if ARM_CONTROL_PIN is not None:
         print("Arm control P%d active=%d" % (ARM_CONTROL_PIN, ARM_CONTROL_ACTIVE_VALUE))
-    if MEASUREMENT_METHOD == "pretest_selected_cue_short_check":
+    if PRETEST_METHOD:
         print(
             "Pre-test measurement PRE_TEST=P%d SHORT_CHECK=P%d settle=%dms output_settle=%dus" %
             (PRE_TEST_PIN, SHORT_CHECK_PIN, PRETEST_SETTLE_MS, PRETEST_OUTPUT_SETTLE_US)
@@ -1337,6 +836,18 @@ def setup():
         "Radio node uid=0x%08X group=0x%04X net=0x%04X" %
         (UNIQUE_ID, GROUP_ID, NETWORK_ID)
     )
+
+
+def setup():
+    init_lcd_ui()
+    set_armed_outputs(False)
+    run_startup_self_tests()
+    radio_ready = link.init_radio()
+    # Holding UP at power-up starts pairing with a bridge.
+    if DebouncedButton(up_button, LCD_BUTTON_DEBOUNCE_MS, BUTTON_ACTIVE_VALUE, irq=False).held_for(1000):
+        radio_ready = link.start_pairing()
+        lcd.show_pairing()
+    print_startup_summary()
     return radio_ready
 
 
@@ -1345,7 +856,7 @@ def main():
     while True:
         try:
             module_ota.poll_timeout()
-            poll_fire_outputs()
+            cues.poll()
             script.run()
             check_master_link_failsafe()
 
@@ -1355,10 +866,10 @@ def main():
                 continue
 
             link.service()
-            payload = nrf_radio.recv(fire_wait_ms(script.wait_ms(lcd.wait_ms(link.rx_timeout_ms(RADIO_RX_TIMEOUT_MS)))))
+            payload = nrf_radio.recv(cues.wait_ms(script.wait_ms(lcd.wait_ms(link.rx_timeout_ms(RADIO_RX_TIMEOUT_MS)))))
             if payload:
                 handle_radio_payload(payload)
-                poll_fire_outputs()
+                cues.poll()
             lcd.service()
         except Exception as e:
             print("Field main loop error:", e)
