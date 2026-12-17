@@ -306,6 +306,39 @@ class PlaybackTests(PlayerTest):
                 advance(1)
         return None
 
+    def test_stall_stops_the_player(self):
+        self.ask("PLAY 7 0")
+        self.run_ms(500)
+        limit = self.player.stall_limit_ms()
+        self.assertEqual(limit, 68)             # 0.8 of 85 ms at 48 kHz
+        advance(limit + 5)                      # the loop stalls; the DAC drains
+        self.player.service()
+        self.assertEqual(self.player.state, pm.STATE_STOPPED)
+        self.assertTrue(self.player.fault.startswith("stall"))
+        self.assertTrue(self.ask("STATUS").endswith(" 0 %d" % int(TRACK_S * 1000)))
+        self.assertTrue(FakeI2S.instances[-1].closed)
+        self.assertEqual(self.mutes[-1], True)
+
+    def test_short_gaps_are_fine(self):
+        self.ask("PLAY 7 0")
+        for unused in range(10):
+            self.run_ms(200)
+            advance(self.player.stall_limit_ms() - 5)
+        self.assertEqual(self.player.state, pm.STATE_PLAYING)
+        self.assertIsNone(self.player.fault)
+
+    def test_play_after_a_stall_starts_clean(self):
+        self.ask("PLAY 7 0")
+        self.run_ms(300)
+        advance(200)
+        self.player.service()
+        self.assertIsNotNone(self.player.fault)
+        advance(1000)                           # long after: no stale write time
+        self.assertTrue(self.ask("PLAY 7 0").startswith("OK PLAY"))
+        self.assertIsNone(self.player.fault)
+        self.run_ms(500)
+        self.assertEqual(self.player.state, pm.STATE_PLAYING)
+
     def test_watchdog_quiet_while_the_box_polls(self):
         self.ask("PLAY 7 0")
         self.assertIsNone(self.run_with_watchdog(2800, poll=b"\nSTATUS\n"))

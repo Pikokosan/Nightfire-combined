@@ -11,7 +11,9 @@
 # Run from the PC (makes /soak/NNN.wav on first use, ~3 MB per 16 s at 48 kHz):
 #   mpremote connect COM3 run audio_box/player/soak_test.py
 # or at the REPL: import soak_test; soak_test.run(rate=44100, seconds=60, plays=3)
-# Delete the track afterwards: soak_test.clean()
+# From the SD card instead of the flash (mounts it at /sd; stop the player
+# first, it holds the card): soak_test.run(root="/sd/soak", seconds=300, plays=1)
+# Delete the track afterwards: soak_test.clean() (or clean("/sd/soak"))
 
 import gc
 import os
@@ -23,8 +25,16 @@ import player_main as pm
 ROOT = "/soak"
 
 
-def make_track(track, rate, seconds):
-    name = "%s/%03d.wav" % (ROOT, track)
+def mount(root):
+    """Mount the SD card if root is on it."""
+    if root.startswith("/sd") and "sd" not in os.listdir("/"):
+        board = pm.Board()
+        if not board.mount_sd():
+            raise OSError("no SD card: %s" % board.sd_error)
+
+
+def make_track(track, rate, seconds, root=ROOT):
+    name = "%s/%03d.wav" % (root, track)
     size = rate * 4 * seconds
     try:
         if os.stat(name)[6] == 44 + size:
@@ -32,7 +42,7 @@ def make_track(track, rate, seconds):
     except OSError:
         pass
     try:
-        os.mkdir(ROOT)
+        os.mkdir(root)
     except OSError:
         pass
     print("writing %s: %d s at %d Hz (%d KB)..." % (name, seconds, rate, size // 1024))
@@ -77,13 +87,15 @@ class TimedI2S:
         self.i2s.deinit()
 
 
-def run(rate=48000, seconds=60, plays=3, track=901):
+def run(rate=48000, seconds=60, plays=3, track=901, root=ROOT):
+    mount(root)
     board = pm.Board()
-    make_track(track, rate, seconds)
+    make_track(track, rate, seconds, root)
+    print("playing from", root)
     stats = {"last_end": None, "max_gap": 0, "gaps_20ms": 0, "writes": 0}
-    player = pm.AudioPlayer(lambda name: open(ROOT + "/" + name, "rb"),
+    player = pm.AudioPlayer(lambda name: open(root + "/" + name, "rb"),
                             lambda r: TimedI2S(board.make_i2s(r), stats), mute=board.make_mute())
-    proto = pm.LineProtocol(player, lambda: sorted(pm.index_tracks(os.listdir, ROOT)))
+    proto = pm.LineProtocol(player, lambda: sorted(pm.index_tracks(os.listdir, root)))
     uart = board.make_uart()
     print(proto.feed(b"PING\nLOAD %d\n" % track))
     gc.collect()
@@ -151,11 +163,12 @@ def run(rate=48000, seconds=60, plays=3, track=901):
     return ok
 
 
-def clean():
-    for name in os.listdir(ROOT):
-        os.remove(ROOT + "/" + name)
-    os.rmdir(ROOT)
-    print("removed", ROOT)
+def clean(root=ROOT):
+    mount(root)
+    for name in os.listdir(root):
+        os.remove(root + "/" + name)
+    os.rmdir(root)
+    print("removed", root)
 
 
 if __name__ == "__main__":

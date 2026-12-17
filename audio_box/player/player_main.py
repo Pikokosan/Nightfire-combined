@@ -32,14 +32,21 @@
 # missed polls), and its STOP may never have arrived.
 #
 # The position is what has gone into I2S minus what is still buffered, so
-# it is only as good as that estimate (a few ms); the nRF uses the LTC it
-# decodes from the DAC's output as the real position and this as a check.
+# it is only as good as that estimate (a few ms). The box follows it (LTC
+# from the DAC's output was planned as the real position; dropped for now,
+# 2026-12-17).
+#
+# Stall check: that position is only right while the DMA buffer never runs
+# dry. If the gap between two I2S writes reaches STALL_FRACTION of the
+# buffer (a stalled SD card read, a long GC pause), the DAC may have played
+# silence the position doesn't know about, so the player stops (fail-stop):
+# the box's next STATUS sees it stopped and stops the show. It prints why.
 
 import binascii
 import time
 
 APP_NAME = "audio-player"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 
 STATE_STOPPED = 0
 STATE_PLAYING = 1
@@ -48,6 +55,7 @@ STATE_ENDED = 3
 CHUNK_BYTES = 4096            # ~21 ms of 48 kHz stereo per I2S write
 I2S_BUFFER_BYTES = 16384      # DMA buffer: ~85 ms at 48 kHz
 LINK_TIMEOUT_MS = 2000        # playing with no command for this long: stop
+STALL_FRACTION = 0.8          # a gap between I2S writes this much of the buffer: stop
 WHYS = ("nofile", "format", "range", "busy", "clash")
 
 
@@ -132,6 +140,8 @@ class AudioPlayer:
         self.eof_ms = None          # when the last data went in
         self.stopped_pos = 0
         self.events = []            # lines to send unasked ("ENDED n")
+        self.last_write_ms = None   # when the last I2S write returned
+        self.fault = None           # why the player last stopped itself (a stall)
 
     @staticmethod
     def file_name(track):
@@ -197,6 +207,8 @@ class AudioPlayer:
         self.written = 0
         self.left = size - skip
         self.eof_ms = None
+        self.last_write_ms = None
+        self.fault = None
         self.i2s = self.make_i2s(rate)
         if self.mute:
             self.mute(False)
@@ -232,16 +244,38 @@ class AudioPlayer:
             return self.length_ms
         return self.stopped_pos
 
+    def stall_limit_ms(self):
+        return int(self.buffer_bytes * STALL_FRACTION * 1000 // (self.rate * 4))
+
+    def stalled(self):
+        """True (and the player stopped) if the DMA buffer may have run dry
+        since the last write."""
+        if self.last_write_ms is None:
+            return False
+        gap = self.diff(self.clock(), self.last_write_ms)
+        if gap < self.stall_limit_ms():
+            return False
+        self.stop()
+        self.fault = "stall %d ms" % gap
+        print("player: %d ms between I2S writes (limit %d ms), stopped" % (gap, self.stall_limit_ms()))
+        return True
+
+    def write(self, buf):
+        self.i2s.write(buf)
+        self.last_write_ms = self.clock()
+
     def service(self):
         """Feed one chunk. True if it did anything."""
         if self.state != STATE_PLAYING:
             return False
+        if self.stalled():
+            return True
         if self.eof_ms is None:
             n = self.file.readinto(self.buf) if self.left > 0 else 0
             n = min(n, self.left)
             n -= n % 4
             if n > 0:
-                self.i2s.write(memoryview(self.buf)[:n])
+                self.write(memoryview(self.buf)[:n])
                 self.written += n
                 self.left -= n
                 return True
@@ -257,7 +291,7 @@ class AudioPlayer:
             self.events.append("ENDED %d" % self.track)
             return True
         # Keep the DAC fed with silence while the real data drains.
-        self.i2s.write(memoryview(self.buf)[:CHUNK_BYTES // 4])
+        self.write(memoryview(self.buf)[:CHUNK_BYTES // 4])
         return True
 
     def status(self):

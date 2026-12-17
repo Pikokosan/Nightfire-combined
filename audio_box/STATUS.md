@@ -11,7 +11,7 @@ now, and what has to be bought before the work can go on.
 | 1 | Modules follow the box's SHOW_TIME (chase mode) | Done, committed (`2cac449`). Field 0.3.3+, dummy 0.2.3+ |
 | 2 | Bridge and app start and run a chase show | Done, committed (`67aa272`). Bridge usb-master-0.4.7 on COM12. No app screen yet |
 | 3 | Box firmware on a fake clock, bench-tested | Done, committed (`57948bc`). Box on COM18, one module (COM16) followed it in 10 shows within ~2 ms by its own clock |
-| 4 | A real player and LTC | Half done, committed (`e2a71bd`, see below) |
+| 4 | A real player (LTC dropped for now, 2026-12-17) | Player, DAC and SD card working; output delay not measured yet (see below) |
 | 5 | App screens: track picker, box status, audio delay, jump and loss counts | Not started |
 
 **Step 4, done (tested on the PC only, committed in `e2a71bd`):**
@@ -26,9 +26,9 @@ now, and what has to be bought before the work can go on.
 - Tests: `test_ltc.py`, `test_audio_player.py`, `test_player_link.py`;
   all 24 Python test files pass.
 
-**Step 4, on hardware so far (2026-11-27):** the player (audio-player
+**Step 4, first on hardware (2026-11-27):** the player (audio-player
 0.2.4) runs on an ESP32-S3 DevKitC-1 N16R8 on COM3, stock MicroPython
-1.29.0, with no DAC or SD card yet. `selftest()` passes. The soak test
+1.29.0, then with no DAC or SD card. `selftest()` passes. The soak test
 (`player/soak_test.py`, 2026-11-28): a 60 s track from flash played 3
 times at 48 kHz and 3 at 44.1 kHz, no dropouts (longest gap between I2S
 writes 15.7 / 16.7 ms against an 85 / 93 ms buffer), the position's rate
@@ -137,16 +137,79 @@ igniters, 10 shows each run:
   network (19.7 frames/s over idle): the module relays it. The box sent
   83 in 34 s, as before.
 
+**The DAC (2026-12-16):** the PCM5102A is wired to the S3 and works,
+checked by ear, first played straight from the S3 (COM3's REPL,
+`AudioPlayer`), then from the box:
+- Track 7, the 1 kHz tone (48 kHz, quarter scale on both channels): the
+  full 40 s, audible. 40,104 ms from `play()` to the end, so about 0.1 s
+  over the track's length, which is the DMA buffer draining.
+- Track 8, a 16 s synthesised tune, made to check the channels: left only
+  for 4 s, right only for 4 s, then both. It sounded right and the
+  channels are the right way round, so the DAC's right output is the one
+  for the LTC. 16,098 ms from `play()` to the end.
+- Track 8 again from the bridge (COM12) over the radio to the box, over
+  the UART to the player: LOAD and PLAY ACKed first time, the position
+  within about 0.2 s of the PC clock (status round trips included), ENDED
+  at 16,000 ms, and it sounded right. ARM key on SAFE; COM16's module was
+  on the network, disarmed.
+- GPIO7 (XSMT) is not tied high on the module's side (it reads low with
+  the pull-down on), so the player driving it low to mute shorts nothing.
+  Whether GPIO7 is wired to XSMT, and so whether the mute works, was not
+  checked.
+- Not measured: the output delay (bench test 4) or the output levels.
+- Opening COM3 with `mpremote` can reset the S3, and it then fails with
+  "could not enter raw repl" while the board boots. Opening the port with
+  DTR and RTS off avoids the reset.
+
+**The SD card (2026-12-17):** a microSD module on the S3 (README, S3
+table) with a 16 GB SDHC card. The player mounts it at start and plays
+from it. Track 8 from the card, from the bridge over the radio to the box,
+over the UART to the player: LOAD and PLAY ACKed, ENDED at 16,000 ms, and
+it sounded clean. ARM key on SAFE, nothing armed. Getting there:
+- The module is the common kind made for 5 V, with a 3.3 V regulator
+  (AMS1117 type) and a level shifter. On the S3's 3V3 the regulator left
+  the card short of voltage: it answered CMD0 and CMD8 but stayed busy in
+  ACMD41 (the driver's `send_op_cond ... 0x107`). The S3's 5V pin is
+  5 V in only (it read 1.1 V), so it can't power the module. Fix:
+  the regulator bypassed (input soldered to output), the module on 3V3.
+- The first card then started up but never sent a data block (CID, CSD
+  and sector 0 all timed out), at every speed down to 400 kHz. A second
+  card read at once. Some cards that work in a PC don't work over SPI.
+- Soak test from the card (`soak_test.run(root="/sd/soak")`, 2026-12-17):
+  a 5 min track at 48 kHz once and a 60 s track at 44.1 kHz twice, a
+  1 kHz tone written to the card by the test. No dropouts: the longest gap
+  between I2S writes 22.4 ms against an 85 ms buffer (20.9 ms against
+  93 ms at 44.1 kHz), at most 2 gaps over 20 ms a play. Every play ended
+  on time with `ENDED` (300,085 ms; 60,093 and 60,105 ms), the position
+  within 1 ppm of the board's clock and at most 1.0 ms off that line,
+  lowest free memory 7.6 MB. Gaps are a few ms longer than from flash
+  (15.7 / 16.7 ms). The test tracks are left in `/sd/soak` (66 MB); the
+  player only reads the card's top folder, so it ignores them.
+
 **Step 4, still to do:**
-1. Wire the PCM5102A and an SD card to the S3 and play a real track
-   from the box (the UART is wired and tested).
-2. Native LTC capture in the nRF image (C, next to `nrf_radio`):
-   comparator, PPI, TIMER capture, the decoder in C, tested against
-   `ltc.py`. Needs a MicroPython image rebuild and a reflash of the box.
-3. The LTC input circuit from the DAC's right output to the nRF's P0.02
-   (designed, not built: design.md, "LTC input circuit"; parts below).
-4. Bench test 4: a generated track on the player, the click and a module
-   output on two scope / logic-analyser channels.
+1. A full-length real track from the box (the soak test from the card
+   passed).
+2. Bench test 4: a generated track on the player, the click and a module
+   output on two scope / logic-analyser channels. Without LTC this is the
+   one measurement of the output delay (the player's 85 ms is inferred);
+   build what it finds into the box if it is off.
+
+**The stall check (audio-player 0.3.1, 2026-12-17):** the player stops if
+the gap between I2S writes reaches 80% of the DMA buffer (68 ms at 48 kHz,
+74 at 44.1), and the box then stops the show. On COM3 since 2026-12-17;
+the 16 s tune from the card, from the bridge through the box, played to
+the end without tripping it. A real stall hasn't been made on hardware
+(the PC tests cover it).
+
+**Dropped for now (2026-12-17):** LTC. The box follows the player's own
+sample position, which the soak tests put within 1 ppm of the clock, and
+modules followed the box within -3 to +1 ms (5-95%). What LTC would have
+added: the real output timing, and a stop if the audio stalls while the
+player still answers; the stall check and bench test 4 cover those
+instead. If it comes back: the native capture in the nRF image (C, next
+to `nrf_radio`, tested against `ltc.py`, an image rebuild and a reflash of
+the box) and the input circuit (design.md, "LTC input circuit"; parts
+below). The music can use both channels meanwhile.
 
 **Other open items:**
 - Bench test 5: radio A/B (`reliable_ping_load.py`) with the box sending
@@ -163,7 +226,7 @@ igniters, 10 shows each run:
 | Port | Board | Runs |
 |---|---|---|
 | COM12 | USB bridge | usb-master-0.4.7 (backup of 0.4.6 in `dist/bridge_backup_20261124_131832`) |
-| COM3 | ESP32-S3 DevKitC-1 N16R8 (CH343 USB-serial), the player | MicroPython 1.29.0 (`ESP32_GENERIC_S3`, `SPIRAM_OCT`; image in `dist/micropython_esp32s3/`), audio-player 0.2.4 with the S3 pins. A 40 s test track (1 kHz tone, 48 kHz) at `/tracks/007.wav` on its flash. UART wired to COM18 (GPIO17 to P0.08, GPIO18 to P0.06, GND). No DAC or SD card yet. The factory LED demo was erased |
+| COM3 | ESP32-S3 DevKitC-1 N16R8 (CH343 USB-serial), the player | MicroPython 1.29.0 (`ESP32_GENERIC_S3`, `SPIRAM_OCT`; image in `dist/micropython_esp32s3/`), audio-player 0.3.1 with the S3 pins (0.3.0 kept as `player_main_030.py`). On its flash, in `/tracks`, all 48 kHz: `007.wav` (40 s, 1 kHz tone), `008.wav` (16 s tune: left, right, both) and `Finale Song.wav` (track 35665, a 10 s cut of track 7, not music); about 1.9 MB free. UART wired to COM18 (GPIO17 to P0.08, GPIO18 to P0.06, GND). PCM5102A DAC wired since 2026-12-16 (README, S3 table). microSD module since 2026-12-17 (regulator bypassed, on 3V3) with a 16 GB SDHC card holding `007.wav` and `008.wav`; with the card in, the player plays from it, not from `/tracks`. The factory LED demo was erased |
 | COM16 | Field module, Pro Micro nRF52840 clone, uid 0xD96E30DD | field-module 0.3.7 on the 2026-12-01 Nightfire Field image (backup of 0.3.6 in `dist/field_backup_COM16_20261202`); no working 32 kHz crystal; all 24 cues open (no igniters) |
 | COM18 | Old LCD dummy, nice!nano, uid 0x62A75130 | audio-box 0.2.5 with `PLAYER = "uart"` (the S3 on COM3) on the Nightfire Audio image; for the fake clock again, reinstall with `-ConfigPath audio_box/configs/audio_box.py`. To make it a dummy again: `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`, and flash the field image (`flash_nrf52840_uf2.ps1 -Device field`) so it is named Nightfire Field |
 
@@ -174,12 +237,12 @@ For the player (step 4):
 | Part | How many | Why / notes |
 |---|---|---|
 | ESP32 dev board | 0 (have one) | The ESP32-S3 DevKitC-1 on COM3 runs the player (`player_config_s3.py`); a classic ESP32 DevKit also works (`player_config.py`) |
-| PCM5102A I2S DAC module | 1 (2 to have a spare) | The common modules have solder jumpers for SCK, FMT, FLT, DEMP and XSMT; set them as in the README wiring table |
-| microSD card module, SPI, 3.3 V | 1 | For the tracks. A module made for 3.3 V logic (the ESP32 is 3.3 V) |
-| microSD card, 8–32 GB | 1 | Formatted FAT32 |
+| PCM5102A I2S DAC module | 0 (have one; 1 for a spare) | Wired to the S3 and working (2026-12-16). The common modules have solder jumpers for SCK, FMT, FLT, DEMP and XSMT; set them as in the README wiring table |
+| microSD card module, SPI, 3.3 V | 0 (have one) | Wired and working (2026-12-17). A module with a 5 V regulator needs it bypassed to run on 3V3; a plain 3.3 V module (no regulator) avoids that |
+| microSD card, 8–32 GB | 0 (have one) | Formatted FAT32. Not every card works over SPI: the first one tried didn't |
 | 3.5 mm stereo jack breakout | 1 (optional) | Only if the DAC module has no L/R pins: left channel to the amplifier or a powered speaker. Not the module's own jack for listening: the LTC buzz is on the right |
 
-For the LTC input to the nRF (step 4):
+For the LTC input to the nRF (not needed while LTC is dropped):
 
 | Part | How many | Why / notes |
 |---|---|---|
@@ -199,9 +262,8 @@ For measuring and more modules:
 
 ## When the parts arrive
 
-1. (The S3 already has MicroPython and the player.) Wire the DAC and SD
-   card (README, S3 table),
-   copy a test track: `py -3 audio_box/tools/make_ltc_track.py 007.wav
+1. (Done: the S3 has MicroPython and the player, and the DAC and SD card
+   are wired and work.) For bench test 4, copy a test track to the card: `py -3 audio_box/tools/make_ltc_track.py 007.wav
    --seconds 60 --cues 500,1500,3000`, install the player with
    `scripts/install/upload_audio_player.ps1 -Port COM3 -Board esp32s3` if
    the player changed. Run `player_main.selftest()` for a tone.
@@ -209,4 +271,4 @@ For measuring and more modules:
    passes through the player from flash.) Run
    `scripts/bench/test_audio_box_bench.py --track N --track-ms LENGTH`
    again with the track on the SD card.
-3. Then the native LTC capture, and bench test 4 with the logic analyser.
+3. Then bench test 4 with the logic analyser.

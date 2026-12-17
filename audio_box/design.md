@@ -302,7 +302,7 @@ the speakers are actually playing, not what the player says it's doing. If
 playback stalls or the cable comes out, the timecode stops, and the modules
 stop. Cheap MP3 players report position only in whole seconds, if at all.
 A player that reports its exact sample position could skip the decoder,
-but loses that check.
+but loses that check. (Dropped for now, 2026-12-17: see Open questions.)
 
 **LTC input circuit** (proposed 2026-12-16; not built or tested yet).
 
@@ -689,6 +689,19 @@ Decided in step 1, open to change:
 
 Decided 2026-11-24:
 - Player: ESP32 + PCM5102A DAC, WAV files on its SD card.
+
+Decided 2026-12-17:
+- LTC dropped for now. The player (ESP32 + PCM5102A) reports its exact
+  sample position, which is what this design said could skip the
+  decoder: the soak tests put it within 1 ppm of the clock and within
+  1 ms of a straight line, and modules followed the box within -3 to
+  +1 ms (5-95%), inside the ±10 ms target. The check LTC gave is covered
+  instead by the player stopping itself when the gap between I2S writes
+  reaches 80% of the DMA buffer (audio-player 0.3.1; the box then sees it
+  stopped and stops the show), and the output delay by measuring it once
+  (bench test 4). Not covered either way: the amplifier or a speaker
+  failing. The music may use both channels. The LTC code, the input
+  circuit and the plan below stay, if it comes back.
 
 Still open:
 - How does the box get tracks: SD card loaded by hand (the plan to start

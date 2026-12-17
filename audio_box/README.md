@@ -2,8 +2,9 @@
 
 A mesh node that plays a show's soundtrack and broadcasts the show position
 (SHOW_TIME), so armed field modules fire their cues in time with the music.
-The track carries SMPTE LTC timecode on its right channel; the box decodes
-its own output, so the position it sends is what the speakers are playing.
+The position comes from the player, which counts the samples it sends to
+the DAC; the box follows it. (The plan was SMPTE LTC on the track's right
+channel, decoded from the DAC's output; dropped for now, 2026-12-17.)
 
 The design, protocol and build order are in [design.md](design.md).
 Where the work stands, the bench, and the parts to order before going on:
@@ -20,11 +21,12 @@ Where the work stands, the bench, and the parts to order before going on:
 - Step 4 (a real player): the player is an ESP32 (or ESP32-S3) with a
   PCM5102A DAC. The LTC reference encoder, decoder and test-track
   generator, the player firmware and the box's player driver (audio-box
-  0.2.5, `PLAYER = "uart"`) are done. The player (audio-player 0.3.0) runs
+  0.2.5, `PLAYER = "uart"`) are done. The player (audio-player 0.3.1) runs
   on an ESP32-S3 and plays through its I2S, driven by the box over the
   UART; the bench check passes from the bridge through to it (19 of 19).
-  No DAC or SD card yet. The
-  nRF's LTC capture is next.
+  The DAC is wired and works, checked by ear (2026-12-16), and so does
+  the SD card (2026-12-17). LTC is dropped for now (2026-12-17):
+  next is measuring the output delay (bench test 4).
 
 ## Layout
 
@@ -89,6 +91,13 @@ the strapping pins, USB (19/20), UART0 (43/44, the REPL), the flash
 | GND | PCM5102A SCK, FMT, FLT, DEMP, GND |
 | 3V3 | PCM5102A VIN, SD card VCC |
 | GPIO12 / 11 / 13 / 10 | SD card SCK / MOSI / MISO / CS |
+
+The SD card goes on 3V3. Many microSD modules are made for 5 V, with a
+3.3 V regulator (AMS1117 type): on 3V3 that leaves the card too little to
+start (`send_op_cond ... 0x107` at boot). Bypass the regulator (solder its
+input to its output) or use a module with none. The S3 DevKitC-1's 5V pin
+is an input and can't power the module. Not every card works over SPI;
+try another if one starts but reads fail.
 | GPIO17 (TX) / GPIO18 (RX) | the nice!nano's P0.08 (RX) / P0.06 (TX), and a common GND |
 
 The S3 needs MicroPython's `ESP32_GENERIC_S3` image; an N8R8 or N16R8 board
@@ -96,10 +105,10 @@ The S3 needs MicroPython's `ESP32_GENERIC_S3` image; an N8R8 or N16R8 board
 at the right rate (within 2 ppm over 60 s), and the box follows the
 player's clock anyway (audio-box 0.2.1+).
 
-The PCM5102A's left output goes to the amplifier. The right output carries
-the LTC back to the nRF's P0.02, AC coupled and biased: see "LTC input
-circuit" in [design.md](design.md) (not built yet; the nRF capture comes
-with it).
+The PCM5102A's output goes to the amplifier, both channels now that LTC
+is dropped for now. If LTC comes back, the right output carries it to the
+nRF's P0.02, AC coupled and biased: see "LTC input circuit" in
+[design.md](design.md) (not built).
 
 On the box, set `PLAYER = "uart"` in its config (`configs/audio_box.py`)
 and reinstall it. Install the player (stock MicroPython on the ESP32
@@ -121,11 +130,13 @@ at the REPL (Ctrl-C) and run `import player_main; player_main.selftest()`:
 SD card, UART, and I2S at 48 and 44.1 kHz with a 1 kHz tone on both
 channels, timing the writes for a rough check of the sample rate.
 
-`player/soak_test.py` is the longer check, still with no DAC or SD card:
+`player/soak_test.py` is the longer check, which needs no DAC or SD card:
 it writes a 60 s track to the board's flash and plays it three times,
 measuring the gaps between I2S writes (dropouts), the position's rate
 against the board's clock, and free memory (about 7 minutes at 48 kHz,
-most of it writing the track; `soak_test.clean()` deletes it):
+most of it writing the track; `soak_test.clean()` deletes it). With an
+SD card, `soak_test.run(root="/sd/soak", seconds=300, plays=1)` plays
+from the card instead (stop the player first: it holds the card):
 
     mpremote connect COM3 run audio_box/player/soak_test.py
 
