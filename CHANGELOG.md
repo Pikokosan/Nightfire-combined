@@ -22,11 +22,27 @@ run).
 | Audio box | audio-box 0.2.5 | Fake clock or the ESP32 player (`PLAYER = "uart"`); follows the player's clock (0.2.1); survives junk on the UART (0.2.2); stops the player when it starts (0.2.3); waits for the player's start delay (0.2.4); a gentler, better-timed follow (0.2.5). COM18 runs 0.2.5 with `PLAYER = "uart"`, wired to the S3 on COM3 (2026-12-01). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
 | Audio player | audio-player 0.3.1 | Stops itself if the gap between I2S writes reaches 80% of the DMA buffer (0.3.1). Any `.wav` name (0.3.0). ESP32 or ESP32-S3 + PCM5102A; tracks from `/tracks` on the flash when there is no SD card (0.2.2); stops on its own after 2 s with no word from the box (0.2.3); says its start delay in `OK PLAY` (0.2.4). On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0); PCM5102A DAC wired and checked by ear 2026-12-16, microSD card working 2026-12-17; soak test passed 2026-11-28; driven by the box over the UART, bench check from the bridge 19 of 19, 2026-12-01. COM3 runs 0.3.0 since 2026-12-16, 0.3.1 since 2026-12-17 (0.3.0 kept on it as `player_main_030.py`). |
 | App | 0.4.0 (build 4) | In its own repo, [nightfire-app](https://github.com/Pikokosan/nightfire-app), since 2026-11-25. App changes before then are below. |
-| nRF image | 2026-12-01 build | `rx_age_us()` (2026-12-01). Background receive, three named images: Nightfire Radio (bridge), Nightfire Field (field modules, dummies), Nightfire Audio (audio box). The 2026-12-01 build is on COM16 (field) since 2026-12-02; COM12 (radio) and COM18 (audio) still have the 2026-11-25 build. The 2026-11-06 build is kept as a baseline. |
+| nRF image | 2026-12-01 build | `rx_age_us()` (2026-12-01). Background receive, three named images: Nightfire Radio (bridge), Nightfire Field (field modules, dummies), Nightfire Audio (audio box). The 2026-12-01 build is on all three bench boards: COM16 (field) since 2026-12-02, COM12 (radio) and COM18 (audio) since 2026-12-17. The 2026-11-06 build is kept as a baseline. |
 
 ## Unreleased
 
 ## 2026-12-17
+
+### nRF image — 2026-12-01 build on the bridge and the audio box
+- **Installed (2026-12-17):** the 2026-12-01 Radio image on COM12 (bridge)
+  and the Audio image on COM18 (audio box), so all three bench boards run
+  it. Files kept on both: the bridge's usb-master-0.4.7 bundle is still
+  28,827 bytes, the box's 9 files unchanged. Backups of the files in
+  `dist/bridge_backup_20261217` and `dist/audio_box_backup_COM18_20261217`;
+  the 2026-11-25 images are in git at `e9434e1`.
+- **On hardware (2026-12-17):** bench test 5 again on the new images, 4
+  rounds of 100 pings to each of the module and the box, idle and playing:
+  1,600 pings, none failed, 1 retry (the module during a show, 573 ms).
+  Module +15 ms median while following a show (61 to 76), box +6 ms (68
+  to 74): the same as on the old images.
+- **Note:** the box's `module_link` predates `rx_age_us()` (installed
+  2026-12-01), so it doesn't use it yet; reinstalling audio-box would. The
+  box sends time code rather than following it.
 
 ### Audio box — bench test 5 passed (radio A/B) — `58013e4`
 - **Tested:** reliable pings from the bridge with the box idle and playing

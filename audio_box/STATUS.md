@@ -232,6 +232,9 @@ one retry (556 ms) was also on the module during a show. The box itself
 barely changes (+5 ms median). In chase mode the cues run from the
 module's own clock, so this delays commands, not cues. To rerun: play
 track 9 from the box and run `reliable_ping_load.py` against the module.
+Rerun the same day after the bridge and the box moved to the
+2026-12-01 nRF image: the same results (none failed, 1 retry on the module
+during a show; module 61 to 76 ms median, box 68 to 74 ms).
 
 **Other open items:**
 - Bench test 3b with two modules at once: needs a second module (the old
@@ -245,10 +248,10 @@ track 9 from the box and run `reliable_ping_load.py` against the module.
 
 | Port | Board | Runs |
 |---|---|---|
-| COM12 | USB bridge | usb-master-0.4.7 (backup of 0.4.6 in `dist/bridge_backup_20261124_131832`) |
+| COM12 | USB bridge | usb-master-0.4.7 (backup of 0.4.6 in `dist/bridge_backup_20261124_131832`) on the 2026-12-01 Nightfire Radio image since 2026-12-17 (files backed up in `dist/bridge_backup_20261217`) |
 | COM3 | ESP32-S3 DevKitC-1 N16R8 (CH343 USB-serial), the player | MicroPython 1.29.0 (`ESP32_GENERIC_S3`, `SPIRAM_OCT`; image in `dist/micropython_esp32s3/`), audio-player 0.3.1 with the S3 pins (0.3.0 kept as `player_main_030.py`). On its flash, in `/tracks`, all 48 kHz: `007.wav` (40 s, 1 kHz tone), `008.wav` (16 s tune: left, right, both) and `Finale Song.wav` (track 35665, a 10 s cut of track 7, not music); about 1.9 MB free. UART wired to COM18 (GPIO17 to P0.08, GPIO18 to P0.06, GND). PCM5102A DAC wired since 2026-12-16 (README, S3 table). microSD module since 2026-12-17 (regulator bypassed, on 3V3) with a 16 GB SDHC card holding `007.wav`, `008.wav` and `009.wav` (10 min of silence, for radio tests); with the card in, the player plays from it, not from `/tracks`. The factory LED demo was erased |
 | COM16 | Field module, Pro Micro nRF52840 clone, uid 0xD96E30DD | field-module 0.3.7 on the 2026-12-01 Nightfire Field image (backup of 0.3.6 in `dist/field_backup_COM16_20261202`); no working 32 kHz crystal; all 24 cues open (no igniters) |
-| COM18 | Old LCD dummy, nice!nano, uid 0x62A75130 | audio-box 0.2.5 with `PLAYER = "uart"` (the S3 on COM3) on the Nightfire Audio image; for the fake clock again, reinstall with `-ConfigPath audio_box/configs/audio_box.py`. To make it a dummy again: `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`, and flash the field image (`flash_nrf52840_uf2.ps1 -Device field`) so it is named Nightfire Field |
+| COM18 | Old LCD dummy, nice!nano, uid 0x62A75130 | audio-box 0.2.5 with `PLAYER = "uart"` (the S3 on COM3) on the 2026-12-01 Nightfire Audio image since 2026-12-17 (files backed up in `dist/audio_box_backup_COM18_20261217`); for the fake clock again, reinstall with `-ConfigPath audio_box/configs/audio_box.py`. To make it a dummy again: `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`, and flash the field image (`flash_nrf52840_uf2.ps1 -Device field`) so it is named Nightfire Field |
 
 ## Parts to order
 
