@@ -28,7 +28,7 @@ run).
 
 ## 2026-12-17
 
-### Field 0.3.8 on COM16
+### Field 0.3.8 on COM16 — `4b65c3a`
 - **Installed (2026-12-17):** field 0.3.8 on COM16, its own config kept.
   Backup of every file (0.3.7) in `dist/field_backup_COM16_20261217`.
 - **On hardware (2026-12-17):** `mesh_hw_smoke.py --uid D96E30DD`
