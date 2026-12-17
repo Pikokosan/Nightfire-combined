@@ -211,9 +211,29 @@ to `nrf_radio`, tested against `ltc.py`, an image rebuild and a reflash of
 the box) and the input circuit (design.md, "LTC input circuit"; parts
 below). The music can use both channels meanwhile.
 
+**Bench test 5, radio A/B (2026-12-17):** reliable pings from the bridge
+with the box idle (A) and playing (B, sending SHOW_TIME), alternating, 4
+rounds of 100 pings to each of the field module (COM16) and the box. Track
+9 on the card (`009.wav`, 10 min of silence at 44.1 kHz) so the box plays
+without sound. Nothing armed, key on SAFE.
+
+| | Pings | Failed | Retried | Median | p95 | Max |
+|---|---|---|---|---|---|---|
+| Field module, idle | 400 | 0 | 0 | 60 ms | 94 ms | 120 ms |
+| Field module, show | 400 | 0 | 1 | 76 ms | 115 ms | 556 ms |
+| Box, idle | 400 | 0 | 0 | 69 ms | 98 ms | 125 ms |
+| Box, show | 400 | 0 | 0 | 74 ms | 110 ms | 132 ms |
+
+Every ping got through. The bridge heard 19-22 frames/s while playing,
+against 2-3 idle (the box's SHOW_TIME plus the module relaying it, as on
+2026-12-01). The cost is latency on the module: +16 ms median and +21 ms
+p95 while it follows a show (it hears and handles every SHOW_TIME); the
+one retry (556 ms) was also on the module during a show. The box itself
+barely changes (+5 ms median). In chase mode the cues run from the
+module's own clock, so this delays commands, not cues. To rerun: play
+track 9 from the box and run `reliable_ping_load.py` against the module.
+
 **Other open items:**
-- Bench test 5: radio A/B (`reliable_ping_load.py`) with the box sending
-  SHOW_TIME.
 - Bench test 3b with two modules at once: needs a second module (the old
   dummy is now the box).
 - The app's "Arm all" would fail on the box: step 5 must leave device type
@@ -226,7 +246,7 @@ below). The music can use both channels meanwhile.
 | Port | Board | Runs |
 |---|---|---|
 | COM12 | USB bridge | usb-master-0.4.7 (backup of 0.4.6 in `dist/bridge_backup_20261124_131832`) |
-| COM3 | ESP32-S3 DevKitC-1 N16R8 (CH343 USB-serial), the player | MicroPython 1.29.0 (`ESP32_GENERIC_S3`, `SPIRAM_OCT`; image in `dist/micropython_esp32s3/`), audio-player 0.3.1 with the S3 pins (0.3.0 kept as `player_main_030.py`). On its flash, in `/tracks`, all 48 kHz: `007.wav` (40 s, 1 kHz tone), `008.wav` (16 s tune: left, right, both) and `Finale Song.wav` (track 35665, a 10 s cut of track 7, not music); about 1.9 MB free. UART wired to COM18 (GPIO17 to P0.08, GPIO18 to P0.06, GND). PCM5102A DAC wired since 2026-12-16 (README, S3 table). microSD module since 2026-12-17 (regulator bypassed, on 3V3) with a 16 GB SDHC card holding `007.wav` and `008.wav`; with the card in, the player plays from it, not from `/tracks`. The factory LED demo was erased |
+| COM3 | ESP32-S3 DevKitC-1 N16R8 (CH343 USB-serial), the player | MicroPython 1.29.0 (`ESP32_GENERIC_S3`, `SPIRAM_OCT`; image in `dist/micropython_esp32s3/`), audio-player 0.3.1 with the S3 pins (0.3.0 kept as `player_main_030.py`). On its flash, in `/tracks`, all 48 kHz: `007.wav` (40 s, 1 kHz tone), `008.wav` (16 s tune: left, right, both) and `Finale Song.wav` (track 35665, a 10 s cut of track 7, not music); about 1.9 MB free. UART wired to COM18 (GPIO17 to P0.08, GPIO18 to P0.06, GND). PCM5102A DAC wired since 2026-12-16 (README, S3 table). microSD module since 2026-12-17 (regulator bypassed, on 3V3) with a 16 GB SDHC card holding `007.wav`, `008.wav` and `009.wav` (10 min of silence, for radio tests); with the card in, the player plays from it, not from `/tracks`. The factory LED demo was erased |
 | COM16 | Field module, Pro Micro nRF52840 clone, uid 0xD96E30DD | field-module 0.3.7 on the 2026-12-01 Nightfire Field image (backup of 0.3.6 in `dist/field_backup_COM16_20261202`); no working 32 kHz crystal; all 24 cues open (no igniters) |
 | COM18 | Old LCD dummy, nice!nano, uid 0x62A75130 | audio-box 0.2.5 with `PLAYER = "uart"` (the S3 on COM3) on the Nightfire Audio image; for the fake clock again, reinstall with `-ConfigPath audio_box/configs/audio_box.py`. To make it a dummy again: `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`, and flash the field image (`flash_nrf52840_uf2.ps1 -Device field`) so it is named Nightfire Field |
 

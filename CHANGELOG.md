@@ -26,6 +26,15 @@ run).
 
 ## Unreleased
 
+### Audio box — bench test 5 passed (radio A/B)
+- **Tested:** reliable pings from the bridge with the box idle and playing
+  (sending SHOW_TIME), alternating, 4 rounds of 100 to each of the field
+  module and the box: 1,600 pings, none failed, 1 retry. While following
+  a show the module answers +16 ms median, +21 ms p95; the box +5 ms.
+  Results in `audio_box/STATUS.md`.
+- **Hardware:** `009.wav` (10 min of silence, 44.1 kHz) on the player's SD
+  card, so the box can play for radio tests without sound.
+
 ## 2026-12-17
 
 ### Audio player 0.3.1 — stall check; LTC dropped for now — `468ce64`
