@@ -28,7 +28,7 @@ run).
 
 ## 2026-12-17
 
-### nRF image — 2026-12-01 build on the bridge and the audio box
+### nRF image — 2026-12-01 build on the bridge and the audio box — `7693c77`
 - **Installed (2026-12-17):** the 2026-12-01 Radio image on COM12 (bridge)
   and the Audio image on COM18 (audio box), so all three bench boards run
   it. Files kept on both: the bridge's usb-master-0.4.7 bundle is still
