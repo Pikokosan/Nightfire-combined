@@ -26,7 +26,9 @@ run).
 
 ## Unreleased
 
-### Audio box 0.2.7 — updates over the air
+## 2026-12-23
+
+### Audio box 0.2.7 — updates over the air — `9eacfe6`
 - **Changed:** the box's firmware is one file, `audio_main.mpy`, with the
   player link and the shared radio code in it (`build_field_mpy_bundle.py
   --audio-dir`). An update swaps one whole file, so the box is never left
@@ -48,7 +50,7 @@ run).
   Fixed in both. With the corrected 0.2.7, installed the same way, the
   box's log shows `007.wav` playing its whole 40 s. Not listened to.
 
-### Audio player 0.3.3 — the SD card can be taken out and put back
+### Audio player 0.3.3 — the SD card can be taken out and put back — `9eacfe6`
 - **Fixed:** a card taken out and put back stayed dead (`0x107` on every
   read) until the player was restarted, and the app said the file was not on
   the box. While nothing plays the player now reads one sector a second
@@ -65,8 +67,6 @@ run).
   lost. With no card a try takes about 25 ms. In one earlier run, right after
   an install, two mounts in a row failed; not seen again, and the player
   keeps trying.
-
-## 2026-12-23
 
 ### Firmware packages (`.nfw`) — `fd99dee`
 - **Added:** `scripts/build/build_firmware_package.py` builds the radio,
