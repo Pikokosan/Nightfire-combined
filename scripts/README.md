@@ -27,6 +27,9 @@ script takes `-Port` (PowerShell) or `--port` (Python).
 
 ## `build/`
 
+- `build_firmware_package.py`: one `.nfw` file with the radio, field and
+  audio box firmware, for the app's **Firmware > Open package**
+  (`dist/firmware/`).
 - `build_usb_master_bundle.py`: compiled bridge firmware for app updates
   (`dist/android/usb-master-bundle/`).
 - `build_field_mpy_bundle.py`: the single-file field firmware (used by

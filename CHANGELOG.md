@@ -28,6 +28,15 @@ run).
 
 ## 2026-12-23
 
+### Firmware packages (`.nfw`)
+- **Added:** `scripts/build/build_firmware_package.py` builds the radio,
+  field and audio box firmware from the sources into one file, which the app
+  opens on its Firmware page. Board configs are never packed. The ESP32
+  player is not in it: the app can't install that.
+- **Checked:** the packed radio and field files are the ones on the bench
+  boards (0.4.8 and 0.3.9), apart from the source name compiled into the
+  field file. 3 tests in `test_firmware_package.py`.
+
 ### Bridge usb-master-0.4.8, Field 0.3.9, Dummy 0.2.8 — position hold
 - **Added:** SCRIPT_HOLD (`0x7E`): a module drops the cues it is given from
   the script it holds, except ones already passed in this run, and answers

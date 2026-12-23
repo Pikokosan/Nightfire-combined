@@ -4,6 +4,7 @@ __pycache__/
 *.pyo
 dist/
 build/
+!scripts/build/
 /tools/
 .pytest_cache/
 .mypy_cache/
