@@ -16,9 +16,9 @@ run).
 
 | Part | Version | Note |
 |---|---|---|
-| Bridge | usb-master-0.4.7 | Chase START and audio box commands (audio box sync). On the COM12 bridge since 2026-11-24 (installed over USB, permanent; backup in `dist/bridge_backup_20261124_131832`). |
-| Field | field-module 0.3.8 | `field_main.py` split into modules, no change in behaviour (0.3.8). On COM16 since 2026-12-17 (backup of 0.3.7 in `dist/field_backup_COM16_20261217`). Time code anchored at radio arrival (0.3.7). On COM16 since 2026-12-02 (backup of 0.3.6 in `dist/field_backup_COM16_20261202`). Dead `loop_once()` removed (0.3.6). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
-| Dummy | nrf-dummy 0.2.7 | Time code anchored at radio arrival (0.2.7). Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
+| Bridge | usb-master-0.4.8 | Position hold; on the bench radio since 2026-12-23 (0.4.8). Chase START and audio box commands (audio box sync). On the COM12 bridge since 2026-11-24 (installed over USB, permanent; backup in `dist/bridge_backup_20261124_131832`). |
+| Field | field-module 0.3.9 | Position hold; on D96E30DD (COM16) since 2026-12-23 (0.3.9). `field_main.py` split into modules, no change in behaviour (0.3.8). On COM16 since 2026-12-17 (backup of 0.3.7 in `dist/field_backup_COM16_20261217`). Time code anchored at radio arrival (0.3.7). On COM16 since 2026-12-02 (backup of 0.3.6 in `dist/field_backup_COM16_20261202`). Dead `loop_once()` removed (0.3.6). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
+| Dummy | nrf-dummy 0.2.8 | Position hold (0.2.8). Time code anchored at radio arrival (0.2.7). Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
 | Audio box | audio-box 0.2.6 | Tells the player whether it hears the main controller (0.2.6). Fake clock or the ESP32 player (`PLAYER = "uart"`); follows the player's clock (0.2.1); survives junk on the UART (0.2.2); stops the player when it starts (0.2.3); waits for the player's start delay (0.2.4); a gentler, better-timed follow (0.2.5). COM18 runs 0.2.6 since 2026-12-22 with `PLAYER = "uart"`, wired to the S3 on COM3 (2026-12-01). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
 | Audio player | audio-player 0.3.2 | Shows the controller link on the S3 board's WS2812 (0.3.2). Stops itself if the gap between I2S writes reaches 80% of the DMA buffer (0.3.1). Any `.wav` name (0.3.0). ESP32 or ESP32-S3 + PCM5102A; tracks from `/tracks` on the flash when there is no SD card (0.2.2); stops on its own after 2 s with no word from the box (0.2.3); says its start delay in `OK PLAY` (0.2.4). On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0); PCM5102A DAC wired and checked by ear 2026-12-16, microSD card working 2026-12-17; soak test passed 2026-11-28; driven by the box over the UART, bench check from the bridge 19 of 19, 2026-12-01. COM3 runs 0.3.0 since 2026-12-16, 0.3.1 since 2026-12-17, 0.3.2 since 2026-12-22 (older ones kept on it as `player_main_030.py` and `player_main_031.py`). |
 | App | 0.4.0 (build 4) | In its own repo, [nightfire-app](https://github.com/Pikokosan/nightfire-app), since 2026-11-25. App changes before then are below. |
@@ -27,6 +27,27 @@ run).
 ## Unreleased
 
 ## 2026-12-23
+
+### Bridge usb-master-0.4.8, Field 0.3.9, Dummy 0.2.8 — position hold
+- **Added:** SCRIPT_HOLD (`0x7E`): a module drops the cues it is given from
+  the script it holds, except ones already passed in this run, and answers
+  with every cue it has dropped. The app uses it to hold one position during
+  a show. Dropped cues come back only when the script is loaded again.
+- **Bridge:** lets SCRIPT_HOLD through, also while armed and running. An older
+  bridge refuses it, and the app then doesn't offer a hold once armed.
+- **Tests:** 11 in `test_module_chase.py`, 1 in `test_usb_master_control.py`.
+  All 21 test files pass.
+- **Installed (2026-12-23):** usb-master-0.4.8 on the radio, from the tablet
+  app (0.4.7 kept in `dist/hold_update_20261223/previous`). It reconnected
+  and discovery works. Field 0.3.9 on module D96E30DD, over the air from the
+  tablet (0.3.8 kept in the same folder); it restarted disarmed and reports
+  no startup fault.
+- **On hardware (2026-12-23):** hold tried on D96E30DD, armed and running,
+  all cues open. Script of 5 cues (4 entries); Left (cues 2 and 4) held at
+  about 0:10. The module confirmed it and finished with entries=3 next=3
+  complete, then disarmed. Cue outputs were not measured. The first ARM of
+  the session was not confirmed (cause not found; the ARM key was turned on
+  at about the same time); the second was.
 
 ### Audio box 0.2.6, Audio player 0.3.2 — controller link on the S3's LED
 - **Added:** the ESP32-S3 board's WS2812 shows the link to the main

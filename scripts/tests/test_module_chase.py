@@ -96,6 +96,9 @@ class Link:
         if pkt.get("frame_type") == nfcp.SOF_UNIQUE:
             self.sent.append(("nack", cmd, code))
 
+    def respond(self, cmd, data=b""):
+        self.sent.append(("rsp", cmd, bytes(data)))
+
 
 def decoded(frame):
     """The pkt dict module_link hands the engine for an NFCP frame."""
@@ -156,6 +159,29 @@ class Show:
         self.call(self.engine.handle, self.pkt(frame, BRIDGE))
         return self.link.sent[-1]
 
+    def start_timed(self, offset_ms=0):
+        data = SCRIPT_ID.to_bytes(2, "big") + bytes(2) + offset_ms.to_bytes(4, "big")
+        frame = self.master.build_unique_command(self.uid, nfcp.CMD_SCRIPT_START, data)
+        self.call(self.engine.handle, self.pkt(frame, BRIDGE))
+
+    def stop(self):
+        frame = self.master.build_script_stop_broadcast(SCRIPT_ID)
+        self.call(self.engine.handle, self.pkt(frame, BRIDGE))
+
+    def hold(self, mask, script_id=SCRIPT_ID):
+        """The cues the module says it has dropped, or its NACK."""
+        frame = self.master.build_script_hold(self.uid, script_id, mask)
+        self.call(self.engine.handle, self.pkt(frame, BRIDGE))
+        kind, cmd, data = self.link.sent[-1]
+        self.test.assertEqual(cmd, nfcp.CMD_SCRIPT_HOLD)
+        if kind == "nack":
+            return "nack", data
+        self.test.assertEqual(data[:2], SCRIPT_ID.to_bytes(2, "big"))
+        return int.from_bytes(data[2:], "big")
+
+    def masks(self):
+        return [mask for unused, mask in self.node.fired]
+
     def play(self):
         self.playing = True
         self.position_ms = 0.0
@@ -191,6 +217,106 @@ class Show:
 
     def fired_at(self, mask):
         return [t for t, m in self.node.fired if m == mask]
+
+
+class HoldTests(unittest.TestCase):
+    """SCRIPT_HOLD: cues at a held position never fire."""
+
+    def test_before_the_start(self):
+        show = Show(self)
+        self.assertEqual(show.hold(0x2 | 0x8), 0xA)
+        show.start_timed()
+        show.run_ms(3500)
+        self.assertEqual(show.masks(), [0x1, 0x4, 0x10])
+
+    def test_during_a_run_only_drops_what_is_left(self):
+        show = Show(self)
+        show.start_timed()
+        show.run_ms(700)
+        # Cues 1 and 2 have fired; 3 and 4 have not.
+        self.assertEqual(show.hold(0x2 | 0x4 | 0x8), 0xC)
+        self.assertEqual(show.hold(0x2 | 0x4 | 0x8), 0xC)    # a repeat is harmless
+        self.assertEqual(show.hold(0x10), 0x1C)              # and it adds up
+        show.run_ms(6000)
+        self.assertEqual(show.masks(), [0x1, 0x2, 0x20])
+
+    def test_other_cues_of_the_same_moment_still_fire(self):
+        show = Show(self)
+        show.engine.entries[1] = (500, 0x102)
+        self.assertEqual(show.hold(0x100), 0x100)
+        show.start_timed()
+        show.run_ms(600)
+        self.assertEqual(show.masks(), [0x1, 0x2])
+
+    def test_holding_everything_left_ends_the_run(self):
+        show = Show(self)
+        show.start_timed()
+        show.run_ms(700)
+        show.hold(0xFF)
+        show.run_ms(5)
+        self.assertFalse(show.engine.running)
+        # Finished: the cues it fired are still not reported as held.
+        self.assertEqual(show.hold(0xFF), 0xFC)
+        self.assertEqual(show.masks(), [0x1, 0x2])
+
+    def test_while_stopped_and_resumed(self):
+        show = Show(self)
+        show.start_timed()
+        show.run_ms(700)
+        show.stop()
+        self.assertEqual(show.hold(0x4), 0x4)
+        show.start_timed(offset_ms=700)
+        show.run_ms(1500)
+        self.assertEqual(show.masks(), [0x1, 0x2, 0x8])
+
+    def test_a_disarm_after_the_end_starts_over(self):
+        show = Show(self)
+        show.engine.entries = show.engine.entries[:2]
+        show.start_timed()
+        show.run_ms(700)
+        self.assertTrue(show.engine.finished)
+        show.engine.halt()
+        self.assertEqual(show.hold(0x1), 0x1)
+        show.start_timed()
+        show.run_ms(700)
+        self.assertEqual(show.masks(), [0x1, 0x2, 0x2])
+
+    def test_step_mode(self):
+        show = Show(self)
+        show.hold(0x2)
+        frame = show.master.build_script_step(show.uid, SCRIPT_ID, 500)
+        show.call(show.engine.handle, show.pkt(frame, BRIDGE))
+        self.assertEqual(show.masks(), [])
+
+    def test_with_the_music(self):
+        show = Show(self)
+        show.start()
+        show.hold(0x2)
+        show.play()
+        show.run_ms(700)
+        self.assertEqual(show.hold(0x4), 0x6)
+        show.run_ms(1500)
+        self.assertEqual(show.masks(), [0x1, 0x8])
+
+    def test_refuses_another_script_and_bad_data(self):
+        show = Show(self)
+        self.assertEqual(show.hold(0x1, script_id=1), ("nack", nfcp.NACK_INVALID_VALUE))
+        pkt = show.pkt(show.master.build_script_hold(show.uid, SCRIPT_ID, 1), BRIDGE)
+        pkt["data"] = pkt["data"][:-1]
+        show.call(show.engine.handle, pkt)
+        self.assertEqual(show.link.sent[-1], ("nack", nfcp.CMD_SCRIPT_HOLD, nfcp.NACK_BAD_LENGTH))
+        self.assertEqual(len(show.engine.entries), len(CUES))
+
+    def test_a_new_upload_forgets_the_hold(self):
+        show = Show(self)
+        show.hold(0x2)
+        show.load()
+        self.assertEqual(show.hold(0), 0)
+
+    def test_never_accepted_as_a_broadcast(self):
+        payload = bytes([1, nfcp.CMD_SCRIPT_HOLD]) + bytes(10)
+        with self.assertRaises(nfcp.NFCPError):
+            nfcp.NFCP(node_id=1).build_broadcast(nfcp.CMD_SCRIPT_HOLD, payload[2:])
 
 
 class ChaseTests(unittest.TestCase):

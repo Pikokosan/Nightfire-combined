@@ -48,6 +48,10 @@ def _master_unique_valid(command, data):
         # script_id(2) chunk(1) count(1, 1-3) entries
         return (len(data) >= 4 and 1 <= data[3] <= 3 and
                 len(data) == 4 + data[3] * NFCP_SCRIPT_ENTRY_BYTES)
+    if command == NFCP_CMD_SCRIPT_HOLD:
+        # script_id(2) cue_mask(8). It can only take cues out of a script, so
+        # it is allowed while armed and running.
+        return len(data) == 10 and any(data[2:])
     if command == NFCP_CMD_SCRIPT_START:
         # timed, or chase: follow an audio box (audio_box/design.md)
         return len(data) in (NFCP_SCRIPT_START_BYTES, NFCP_SCRIPT_START_CHASE_BYTES)

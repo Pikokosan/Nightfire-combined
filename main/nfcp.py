@@ -80,6 +80,12 @@ CMD_AUDIO_STOP = 0x7B        # track_id(2) -> ACK
 CMD_AUDIO_STATUS_REQ = 0x7C  # (none) -> AUDIO_STATUS_RSP
 # track_id(2) position_ms(4) state(1, SHOW_*) level(1) length_ms(4)
 CMD_AUDIO_STATUS_RSP = 0x7D
+# Position hold, unique only: script_id(2) cue_mask(8). The module drops those
+# cues from the script it holds, except ones it already went past in this run,
+# and answers with the same command: script_id(2) dropped_mask(8), every cue
+# dropped since the script was loaded. Safe to repeat. Only a new LOAD puts a
+# cue back.
+CMD_SCRIPT_HOLD = 0x7E
 
 # INFO_RSP text fields, in order:
 # app_name, app_version, radio_version, script_status,
@@ -519,6 +525,10 @@ class NFCP:
         )
         return self.build_unique_command(target_unique, CMD_SCRIPT_HEARTBEAT, data)
 
+    def build_script_hold(self, target_unique: int, script_id: int, cue_mask: int) -> bytes:
+        data = (script_id & 0xFFFF).to_bytes(2, "big") + cue_mask.to_bytes(8, "big")
+        return self.build_unique_command(target_unique, CMD_SCRIPT_HOLD, data)
+
     def build_script_step(self, target_unique: int, script_id: int, event_ms: int) -> bytes:
         data = (
             (script_id & 0xFFFF).to_bytes(2, "big") +
@@ -760,6 +770,7 @@ class NFCPStreamParser:
                 CMD_SCRIPT_CLEAR,
                 CMD_SCRIPT_LOAD,
                 CMD_SCRIPT_STEP,
+                CMD_SCRIPT_HOLD,
             ):
                 return None
 
@@ -799,6 +810,7 @@ class NFCPStreamParser:
             CMD_SCRIPT_CLEAR,
             CMD_SCRIPT_LOAD,
             CMD_SCRIPT_STEP,
+            CMD_SCRIPT_HOLD,
         ) and self.frame_type != SOF_UNIQUE:
             return None
 

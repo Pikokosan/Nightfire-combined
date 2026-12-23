@@ -1,5 +1,5 @@
 # Script engine shared by the field and dummy module firmware: time sync,
-# script upload, start/stop/heartbeat, step mode, chase mode (cues follow an
+# script upload, start/stop/heartbeat, step mode, position hold, chase mode (cues follow an
 # audio box's SHOW_TIME, audio_box/design.md) and the scheduler.
 #
 # The firmware passes a "node" object. ScriptEngine calls:
@@ -44,6 +44,8 @@ class ScriptEngine:
         self.running = False
         self.start_ms = 0
         self.next_index = 0
+        self.finished = False        # ran to its last cue since the last start
+        self.held_mask = 0           # cues dropped by SCRIPT_HOLD
         self.last_heartbeat_ms = 0
         self.last_event = "idle"
         self.time_synced = False
@@ -57,6 +59,8 @@ class ScriptEngine:
         self.running = False
         self.start_ms = 0
         self.next_index = 0
+        self.finished = False
+        self.held_mask = 0
         self.last_heartbeat_ms = 0
         self.last_event = "clear"
         self.chase = None
@@ -65,6 +69,7 @@ class ScriptEngine:
     def halt(self):
         """Stops a running script without touching the loaded entries."""
         self.running = False
+        self.finished = False
         self.chase = None
 
     def status_text(self, suffix=""):
@@ -218,6 +223,7 @@ class ScriptEngine:
             sent_ms = time.ticks_add(self.arrival_ms(pkt), -self.age_ms(pkt))
             self.start_ms = time.ticks_add(sent_ms, start_delay_ms - offset_ms)
         self.running = True
+        self.finished = False
         self.last_heartbeat_ms = time.ticks_ms()
         self.last_event = "start"
         print("SCRIPT START id=%04X entries=%d offset=%d next=%d" % (script_id, len(self.entries), offset_ms, self.next_index))
@@ -255,6 +261,7 @@ class ScriptEngine:
         self.next_index = 0
         self.start_ms = now
         self.running = True
+        self.finished = False
         self.last_heartbeat_ms = now
         self.last_event = "chase wait"
         print("SCRIPT START id=%04X entries=%d chase=%08X track=%04X audio_offset=%d" % (
@@ -352,6 +359,7 @@ class ScriptEngine:
         # STOP halts the schedule and outputs but leaves the module armed and
         # the script loaded, so the master can resume from an offset.
         self.running = False
+        self.finished = False
         self.chase = None
         self.last_heartbeat_ms = 0
         self.last_event = "stop"
@@ -368,6 +376,32 @@ class ScriptEngine:
         if self.running and self.id_loaded == script_id:
             self.last_heartbeat_ms = time.ticks_ms()
             self.last_event = "heartbeat"
+
+    def hold_cues(self, mask):
+        """Drops cues that have not come up yet, so nothing can fire them. In a
+        run, cues already gone past stay in the list: the master counts them."""
+        first = self.next_index if self.running or self.finished else 0
+        kept = self.entries[:first]
+        for event_ms, cue_mask in self.entries[first:]:
+            self.held_mask |= cue_mask & mask
+            cue_mask &= ~mask
+            if cue_mask:
+                kept.append((event_ms, cue_mask))
+        self.entries = kept
+
+    def handle_hold(self, pkt):
+        data = pkt.get("data", b"")
+        if len(data) != 10:
+            self.link.nack(pkt, CMD_SCRIPT_HOLD, NACK_BAD_LENGTH)
+            return
+        if self.id_loaded != int.from_bytes(data[0:2], "big"):
+            self.last_event = "hold invalid"
+            self.link.nack(pkt, CMD_SCRIPT_HOLD, NACK_INVALID_VALUE)
+            return
+        self.hold_cues(int.from_bytes(data[2:10], "big"))
+        self.last_event = "hold"
+        self.link.respond(CMD_SCRIPT_HOLD, data[0:2] + self.held_mask.to_bytes(8, "big"))
+        print("SCRIPT HOLD dropped=0x%X left=%d" % (self.held_mask, len(self.entries)))
 
     def fire_event(self, event_ms):
         fired = 0
@@ -442,6 +476,7 @@ class ScriptEngine:
         if self.next_index >= len(self.entries):
             self.running = False
             self.chase = None
+            self.finished = True
             self.last_event = "complete"
 
     def wait_ms(self, default_ms):
@@ -473,6 +508,8 @@ class ScriptEngine:
             self.time_sync(pkt)
         elif cmd == CMD_SCRIPT_STEP:
             self.handle_step(pkt)
+        elif cmd == CMD_SCRIPT_HOLD:
+            self.handle_hold(pkt)
         elif cmd == CMD_SHOW_TIME:
             self.handle_show_time(pkt)
         else:

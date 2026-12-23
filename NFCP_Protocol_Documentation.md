@@ -66,7 +66,8 @@ the code uses inside for the same types; they are never sent.
   parser drops any other broadcast, FIRE included.
 - **Unique only** (the parser drops them in a group frame): the SET
   commands, CONTINUITY_REQ, RESISTANCE_REQ, OUTPUT_STATUS_REQ, FIRE_PULSE,
-  INFO_REQ, all OTA commands, SCRIPT_CLEAR, SCRIPT_LOAD and SCRIPT_STEP. The
+  INFO_REQ, all OTA commands, SCRIPT_CLEAR, SCRIPT_LOAD, SCRIPT_STEP and
+  SCRIPT_HOLD. The
   parser doesn't check PING and the AUDIO commands, but modules only act
   on them in a unique frame.
 - **Group** is used for FIRE.
@@ -198,6 +199,7 @@ a cue mask(8), 12 bytes, and the module fires the mask at that time.
 | `0x74` | SCRIPT_HEARTBEAT | B, U | script_id(2) elapsed_ms(4) | Never answered. With none for 1.5 s the script stops. The module doesn't use elapsed_ms. |
 | `0x75` | TIME_SYNC | B | master ms(4) | Sets the module's offset to the master's clock, for a timed START. Valid for 10 s. |
 | `0x76` | SCRIPT_STEP | U | script_id(2) event_ms(4) | **Fires** every entry at exactly that event_ms. Needs the module armed. Never answered, even if refused. |
+| `0x7E` | SCRIPT_HOLD | U | script_id(2) cue_mask(8) | Drops those cues from the loaded script so they can't fire. During a run, only cues it hasn't reached yet. Answered by a `0x7E` response: script_id(2) dropped_mask(8), every cue dropped since the script was loaded. Safe to repeat. Only loading the script again puts a cue back. NACKs `INVALID_VALUE` for another script. Field 0.3.9, dummy 0.2.8, bridge usb-master-0.4.8. |
 
 **SCRIPT_START** has three forms:
 
@@ -306,6 +308,7 @@ refuses what isn't on its list, whatever the module would do with it:
 - Settings, calibration, OTA (except ABORT) and script uploads are refused while
   anything may be armed.
 - DISARM, SCRIPT_STOP and AUDIO_STOP always go through.
+- SCRIPT_HOLD goes through while armed or running (usb-master-0.4.8+).
 - Frames are at most 218 bytes. A SCRIPT_LOAD takes 1-3 entries, an
   OTA_UPDATE_WRITE a chunk of 1-80 bytes, a PING up to 16 bytes.
 - SCRIPT_START must be the timed (12-byte) or chase (18-byte) form.

@@ -43,12 +43,23 @@ class MasterTests(unittest.TestCase):
                   self.p.build_script_start(self.uid, 1, 2000, 0, 5000),
                   self.p.build_script_stop(self.uid, 1), self.p.build_script_step(self.uid, 1, 0),
                   self.p.build_script_heartbeat(self.uid, 1, 0),
+                  self.p.build_script_hold(self.uid, 1, 1 << 63),
                   self.p.build_ota_update_begin(self.uid, 1, 'main.py', 80, 2000),
                   self.p.build_ota_update_write(self.uid, 1, 0, b'\xff' * 80),
                   self.p.build_ota_update_end(self.uid, 1), self.p.build_ota_update_abort(self.uid, 1),
                   self.p.build_ota_update_reboot(self.uid)]
         for frame in frames:
             self.assertIsNotNone(decode_master(frame), frame.hex())
+
+    def test_hold_passes_while_armed_and_never_arms(self):
+        hold = self.p.build_script_hold(self.uid, 1, 1)
+        self.assertTrue(self.master.permit(hold, True, 1))
+        self.assertFalse(self.master.may_be_armed)
+        self.assertTrue(self.master.permit(self.p.build_arm_unique(self.uid), True, 2))
+        self.assertTrue(self.master.permit(hold, True, 2))
+        self.assertFalse(self.master.permit(hold, False, 2))    # no app
+        self.assertIsNone(decode_master(self.p.build_script_hold(self.uid, 1, 0)))
+        self.assertIsNone(decode_master(hold[:-1]))
 
     def test_unknown_commands_and_bad_lengths_rejected(self):
         no_data_allowed = {0x10, 0x11, 0x22, 0x24, 0x27, 0x29, 0x52, 0x64, 0x7c, 0x7f}

@@ -32,7 +32,7 @@ from shift_register74hc595 import ShiftRegister74HC59524
 
 
 APP_FIRMWARE_NAME = "field-module"
-APP_FIRMWARE_VERSION = "0.3.8"
+APP_FIRMWARE_VERSION = "0.3.9"
 
 
 # --- Settings the app can change (saved by field_store) ----------------------
