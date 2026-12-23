@@ -440,8 +440,56 @@ class CommandTests(BoxTest):
         while data:
             fields.append(data[1:1 + data[0]].decode())
             data = data[1 + data[0]:]
-        self.assertEqual(fields[:2], ["audio-box", "0.2.5"])
+        self.assertEqual(fields[:2], ["audio-box", "0.2.6"])
         self.assertTrue(fields[3].startswith("fake-clock stopped"), fields[3])
+
+
+class ControllerLinkTests(BoxTest):
+    def setUp(self):
+        super().setUp()
+        BOX.link.last_rx_ms = 0
+        BOX.box.lost_rx_ms = 0
+
+    def keepalive(self):
+        BoxTest.msg += 1
+        BOX.link.receive(mesh_build(NETWORK, BRIDGE_UID, BoxTest.msg,
+                                    MASTER.build_keepalive_broadcast(1234)), BOX.handle)
+
+    def test_follows_the_keepalive(self):
+        self.assertFalse(BOX.box.controller_linked())       # nothing heard yet
+        for unused in range(4):
+            self.keepalive()
+            self.assertTrue(BOX.box.controller_linked())
+            self.run_ms(2500, 5000)
+        self.run_ms(5000, 5000)
+        self.assertTrue(BOX.box.controller_linked())        # 7.5 s: two missed
+        self.run_ms(1000, 5000)
+        self.assertFalse(BOX.box.controller_linked())
+        self.keepalive()
+        self.assertTrue(BOX.box.controller_linked())
+
+    def test_stays_lost_when_ticks_wrap(self):
+        self.keepalive()
+        self.run_ms(9000, 5000)
+        self.assertFalse(BOX.box.controller_linked())
+        before = clock["us"]
+        clock["us"] += (TICKS_PERIOD // 2 + 1000) * 1000    # ~6 days, in ms ticks
+        try:
+            self.assertTrue(BOX.link.master_link_ok(8000))  # the trap
+            self.assertFalse(BOX.box.controller_linked())
+        finally:
+            clock["us"] = before
+
+    def test_the_player_is_told(self):
+        told = []
+        BOX.box.player.show_link = told.append
+        try:
+            BOX.box.service_link()
+            self.keepalive()
+            BOX.box.service_link()
+        finally:
+            del BOX.box.player.show_link
+        self.assertEqual(told, [False, True])
 
 
 class SourceTests(unittest.TestCase):

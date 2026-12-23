@@ -35,6 +35,7 @@ PLAYER_DRIFT_MS = 150
 PLAYER_FOLLOW_GAIN = 8          # correct 1/8 of the difference per STATUS
 PLAYER_READ_MS = 12             # the player reads its position ~this long after a poll
 PLAYER_DEADBAND_MS = 2          # smaller differences are left alone
+PLAYER_LINK_MS = 2000           # repeat LINK this often (the player may have reset)
 PLAYER_SLEW = 10                # correct at most 1 ms per 10 ms of real time
 
 
@@ -58,6 +59,8 @@ class UartPlayer:
         self.player_pos = None      # last position the player reported
         self.player_off = None      # its last difference from the box's, ms
         self.trim_us = 0            # correction still to slew in
+        self.linked = None          # last LINK sent, and when
+        self.link_sent_ms = 0
         # The box starts with nothing playing, so the player must not be
         # either: after the box resets mid-show the player would play on
         # (no SHOW_TIME, so the modules stop) and refuse LOAD as busy until
@@ -70,6 +73,16 @@ class UartPlayer:
         # glitches its TX pin) then ends up a line of its own, which the
         # player answers "ERR ?", instead of spoiling this command.
         self.uart.write(("\n" + line + "\n").encode())
+
+    def show_link(self, linked):
+        """Tell the player whether the main controller is heard, for its LED:
+        on a change, and every PLAYER_LINK_MS. It doesn't answer."""
+        now = time.ticks_ms()
+        if linked == self.linked and time.ticks_diff(now, self.link_sent_ms) < PLAYER_LINK_MS:
+            return
+        self.linked = linked
+        self.link_sent_ms = now
+        self.send("LINK %d" % (1 if linked else 0))
 
     def lines(self):
         """Complete lines received so far. Lines that aren't text (junk

@@ -21,7 +21,7 @@ Where the work stands, the bench, and the parts to order before going on:
 - Step 4 (a real player): the player is an ESP32 (or ESP32-S3) with a
   PCM5102A DAC. The LTC reference encoder, decoder and test-track
   generator, the player firmware and the box's player driver (audio-box
-  0.2.5, `PLAYER = "uart"`) are done. The player (audio-player 0.3.1) runs
+  0.2.6, `PLAYER = "uart"`) are done. The player (audio-player 0.3.2) runs
   on an ESP32-S3 and plays through its I2S, driven by the box over the
   UART; the bench check passes from the bridge through to it (19 of 19).
   The DAC is wired and works, checked by ear (2026-12-16), and so does
@@ -121,6 +121,15 @@ adding files):
 While it plays, the box asks for its status every 500 ms; if the player
 hears nothing from the box for 2 s (a pulled wire, a hung box) it stops
 the track on its own.
+
+The S3 board's RGB LED shows the link to the main controller (`LED_PINS`
+in its config; the plain ESP32 has none):
+
+| LED | Meaning |
+|---|---|
+| Green, steady | The box hears the controller (the bridge, with the app connected) |
+| Red, blinking | The box runs but hasn't heard the controller for 8 s. Also normal for up to 20 s after a STOP or SAFE while armed: the bridge goes quiet so modules disarm |
+| Blue, steady | The player has heard nothing from the box for 5 s (UART wire, box off, its radio failed, or box firmware before 0.2.6) |
 
 At boot it prints its version, the board and the tracks it found. With
 no SD card it plays tracks from a `/tracks` folder on its flash if there

@@ -17,6 +17,7 @@
 #   STOP              -> OK STOP
 #   STATUS            -> STATUS n <pos_ms> <state> <length_ms>
 #   (state as SHOW_TIME: 0 stopped, 1 playing, 3 ended)
+#   LINK 0|1          -> (no answer) the box hears the main controller or not
 #   anything else     -> ERR ?
 # <why> is nofile, format, range, busy or clash (two files on the card have
 # this number: rename one). When a track ends the player also
@@ -30,6 +31,14 @@
 # comes for LINK_TIMEOUT_MS (a pulled wire, a hung box) the player stops on
 # its own: the box has stopped the show by then (it gives up after two
 # missed polls), and its STOP may never have arrived.
+#
+# LINK doesn't count for the watchdog: the box sends it whether or not it
+# still thinks a track is playing.
+#
+# Status LED (the ESP32-S3 board's WS2812, LED_PINS in player_config):
+#   green, steady     the box hears the main controller (app and bridge)
+#   red, blinking     the box runs but doesn't hear the controller
+#   blue, steady      no LINK from the box for LED_BOX_TIMEOUT_MS
 #
 # The position is what has gone into I2S minus what is still buffered, so
 # it is only as good as that estimate (a few ms). The box follows it (LTC
@@ -46,7 +55,7 @@ import binascii
 import time
 
 APP_NAME = "audio-player"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 
 STATE_STOPPED = 0
 STATE_PLAYING = 1
@@ -56,6 +65,12 @@ CHUNK_BYTES = 4096            # ~21 ms of 48 kHz stereo per I2S write
 I2S_BUFFER_BYTES = 16384      # DMA buffer: ~85 ms at 48 kHz
 LINK_TIMEOUT_MS = 2000        # playing with no command for this long: stop
 STALL_FRACTION = 0.8          # a gap between I2S writes this much of the buffer: stop
+LED_BOX_TIMEOUT_MS = 5000     # no LINK for this long: the box is silent (it sends one every 2 s)
+LED_BLINK_MS = 500
+LED_LINKED = (0, 24, 0)       # dim: at full brightness the LED is blinding
+LED_LOST = (32, 0, 0)
+LED_NO_BOX = (0, 0, 32)
+LED_OFF = (0, 0, 0)
 WHYS = ("nofile", "format", "range", "busy", "clash")
 
 
@@ -306,6 +321,8 @@ class LineProtocol:
         self.tracks = tracks        # tracks() -> list of track numbers
         self.pending = b""
         self.heard_ms = player.clock()  # when the last real command came
+        self.linked = None              # LINK: the box hears the controller
+        self.linked_ms = 0              # when the last LINK came
 
     def feed(self, data):
         self.pending += data
@@ -313,7 +330,10 @@ class LineProtocol:
         while b"\n" in self.pending:
             line, self.pending = self.pending.split(b"\n", 1)
             line = line.strip()
-            if line:
+            if line in (b"LINK 0", b"LINK 1"):
+                self.linked = line == b"LINK 1"
+                self.linked_ms = self.player.clock()
+            elif line:
                 reply = self.command(line.decode("ascii", "replace"))
                 if reply != "ERR ?":        # junk doesn't count as the box
                     self.heard_ms = self.player.clock()
@@ -361,6 +381,42 @@ class LineProtocol:
         except ValueError:
             pass
         return "ERR ?"
+
+
+class StatusLed:
+    """Shows the box's link to the main controller (the header has the
+    colours). write(color) sets the LED and is only called when the colour
+    changes. If it fails the LED is given up on; the music plays on."""
+
+    def __init__(self, proto, write):
+        self.proto = proto
+        self.write = write
+        self.shown = None
+
+    def color(self):
+        proto = self.proto
+        p = proto.player
+        now = p.clock()
+        if proto.linked is not None and p.diff(now, proto.linked_ms) > LED_BOX_TIMEOUT_MS:
+            proto.linked = None         # stays silent when the ticks wrap
+        if proto.linked is None:
+            return LED_NO_BOX
+        if proto.linked:
+            return LED_LINKED
+        return LED_OFF if (now // LED_BLINK_MS) % 2 else LED_LOST
+
+    def service(self):
+        if self.write is None:
+            return
+        color = self.color()
+        if color == self.shown:
+            return
+        try:
+            self.write(color)
+            self.shown = color
+        except Exception as e:
+            print("player: status LED failed:", e)
+            self.write = None
 
 
 def index_tracks(listdir, root):
@@ -440,6 +496,25 @@ class Board:
             return None
         xsmt = Pin(pin, Pin.OUT, value=0)
         return lambda on: xsmt.value(0 if on else 1)
+
+    def make_led(self):
+        """write((r, g, b)) for the WS2812 on each of LED_PINS, or None."""
+        pins = self.get("LED_PINS", ())
+        if not pins:
+            return None
+        try:
+            from machine import Pin
+            from neopixel import NeoPixel
+            leds = [NeoPixel(Pin(pin, Pin.OUT), 1) for pin in pins]
+        except Exception as e:      # the music matters more than the LED
+            print("player: no status LED:", e)
+            return None
+
+        def write(color):
+            for led in leds:
+                led[0] = color
+                led.write()
+        return write
 
     def make_uart(self):
         from machine import UART
@@ -559,6 +634,7 @@ def main():
     player = AudioPlayer(board.open_track, board.make_i2s, mute=board.make_mute(), names=board.names)
     proto = LineProtocol(player, board.tracks)
     uart = board.make_uart()
+    led = StatusLed(proto, board.make_led())
     print("%s %s on %s: %s" % (APP_NAME, APP_VERSION, board.get("BOARD", "esp32"), sd_note))
     while True:
         try:
@@ -572,6 +648,7 @@ def main():
                 uart.write("\n" + player.events.pop(0) + "\n")
             if proto.watchdog():
                 print("player: nothing from the box for %d ms, stopped" % LINK_TIMEOUT_MS)
+            led.service()
             if not player.service():
                 time.sleep_ms(2)
         except Exception as e:

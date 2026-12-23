@@ -378,7 +378,8 @@ PCM5102A GND ----------------------+--------------------- nice!nano GND
    of silence; the box holds from_ms until then)
    (restarting while playing is a jump); `STOP` → `OK STOP`; `STATUS` →
    `STATUS n pos_ms state length_ms`; failures `ERR LOAD|PLAY n
-   nofile|format|range|busy|clash`, anything else `ERR ?`; `ENDED n` unasked at
+   nofile|format|range|busy|clash`, anything else `ERR ?`; `LINK 0|1`
+   (controller heard, for the LED) gets no answer; `ENDED n` unasked at
    the end of a track. At the end the buffer is drained with silence so
    the last samples play; STOP and the end close I2S and mute the DAC
    (XSMT). The reported position (samples written minus the buffer) is

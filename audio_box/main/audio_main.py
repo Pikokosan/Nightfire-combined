@@ -37,7 +37,7 @@ except Exception:
 
 
 APP_FIRMWARE_NAME = "audio-box"
-APP_FIRMWARE_VERSION = "0.2.5"
+APP_FIRMWARE_VERSION = "0.2.6"
 
 DEFAULT_NETWORK_ID = 0x04D2
 DEFAULT_GROUP_ID = 0x0001
@@ -77,6 +77,11 @@ SHOW_TIME_TAIL = 4
 # FAKE_TRACKS ({track_id: length_ms}) lists the ones that exist.
 FAKE_TRACK_MS = getattr(node_config, "FAKE_TRACK_MS", 600000)
 FAKE_TRACKS = getattr(node_config, "FAKE_TRACKS", None)
+# The link to the main controller, shown on the player's LED: a connected
+# app has the bridge send a keepalive every 2.5 s, so silence this long
+# means three were missed. (For 20 s after a STOP or SAFE while armed, the
+# bridge holds its keepalive, and the LED can show the link as lost.)
+CONTROLLER_TIMEOUT_MS = getattr(node_config, "CONTROLLER_TIMEOUT_MS", 8000)
 LEVEL_UNKNOWN = 0xFF        # AUDIO_STATUS_RSP level: not measured
 
 # The player: "fake" (the box's own clock, no audio) or "uart" (the ESP32
@@ -177,6 +182,9 @@ class FakePlayer:
     def start_wait_ms(self):
         return 0                  # the fake clock starts at once
 
+    def show_link(self, linked):
+        pass                      # no player, so no LED to show it on
+
     def load(self, track):
         length = self.length_of(track)
         if length is None:
@@ -235,6 +243,7 @@ class AudioBox:
         self.next_show_ms = None   # when the next SHOW_TIME is due (None: quiet)
         self.tail = 0              # SHOW_TIME still to send after an end or stop
         self.sent = 0
+        self.lost_rx_ms = 0        # link.last_rx_ms when the controller was lost
 
     def ids(self):
         return NETWORK_ID, GROUP_ID, UNIQUE_ID, RADIO_CHANNEL
@@ -272,6 +281,22 @@ class AudioBox:
             CONFIG_UNIQUE_ID = value
             UNIQUE_ID = CONFIG_UNIQUE_ID or get_default_unique_id()
         return save_runtime_config()
+
+    # --- controller link ---------------------------------------------------
+    def controller_linked(self):
+        """True while the main controller is heard. Once lost it stays lost
+        until something new is heard: ticks_ms() differences turn negative
+        after ~6 days, which would look fresh."""
+        if link.last_rx_ms == self.lost_rx_ms:
+            return False
+        if link.master_link_ok(CONTROLLER_TIMEOUT_MS):
+            return True
+        self.lost_rx_ms = link.last_rx_ms
+        return False
+
+    def service_link(self):
+        """Tell the player, which has the LED."""
+        self.player.show_link(self.controller_linked())
 
     # --- SHOW_TIME ---------------------------------------------------------
     def send_now(self):
@@ -481,6 +506,7 @@ def main():
                 radio_ready = link.init_radio()
                 continue
             box.service_show()
+            box.service_link()
             link.service()
             payload = nrf_radio.recv(link.rx_timeout_ms(box.show_wait_ms(RADIO_RX_TIMEOUT_MS)))
             if payload:

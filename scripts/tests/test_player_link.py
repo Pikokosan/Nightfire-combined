@@ -330,6 +330,27 @@ class EndAndStopTests(LinkTest):
         self.assertEqual(self.link.state, nfcp.SHOW_STOPPED)
 
 
+class ShowLinkTests(LinkTest):
+    def links(self):
+        return [c for c in ESP.commands if c.startswith("LINK")]
+
+    def test_sent_on_change_and_every_2_s(self):
+        for i in range(5000):
+            self.link.show_link(i >= 1000)
+            self.run_ms(1)
+        self.assertEqual(self.links(), ["LINK 0", "LINK 1", "LINK 1"])
+        self.assertTrue(ESP.proto.linked)
+
+    def test_harmless_while_playing(self):
+        self.assertEqual(self.link.play(8, 0, fake_time.ticks_us()), nfcp.ACK_OK)
+        for i in range(1500):
+            self.link.show_link(i % 100 < 50)
+            self.run_ms(1)
+        self.assertEqual(self.link.state, nfcp.SHOW_PLAYING)
+        self.assertIsNone(self.link.fault)
+        self.assertEqual(self.link.misses, 0)
+
+
 class FaultTests(LinkTest):
     def test_player_stops_answering(self):
         self.link.play(7, 0, fake_time.ticks_us())

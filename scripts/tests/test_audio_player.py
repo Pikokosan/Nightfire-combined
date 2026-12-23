@@ -7,6 +7,8 @@ outputs can be decoded and checked against where it was told to play.
 
 Run: py -3 scripts/tests/test_audio_player.py
 """
+import contextlib
+import io
 import os
 import struct
 import sys
@@ -369,6 +371,62 @@ class PlaybackTests(PlayerTest):
         self.assertEqual(self.player.status()[1:3], (1000, pm.STATE_ENDED))
 
 
+class StatusLedTests(PlayerTest):
+    def setUp(self):
+        super().setUp()
+        self.colors = []
+        self.led = pm.StatusLed(self.proto, self.colors.append)
+
+    def look(self, ms, link=None):
+        """Colours written over ms, with an optional LINK line every 2 s."""
+        self.colors.clear()
+        for i in range(ms // 10):
+            if link and i % 200 == 0:
+                self.assertEqual(self.proto.feed(link), [])     # no answer
+            self.led.service()
+            advance(10)
+        return list(self.colors)
+
+    def test_blue_until_the_box_speaks(self):
+        self.assertEqual(self.look(3000), [pm.LED_NO_BOX])
+
+    def test_green_while_linked_written_once(self):
+        self.assertEqual(self.look(20000, b"\nLINK 1\n"), [pm.LED_LINKED])
+
+    def test_blinks_red_when_the_controller_is_lost(self):
+        self.look(100, b"LINK 1\n")
+        got = self.look(4000, b"LINK 0\n")
+        self.assertEqual(set(got), {pm.LED_LOST, pm.LED_OFF})
+        self.assertTrue(7 <= len(got) <= 9, got)
+
+    def test_blue_when_the_box_goes_silent(self):
+        self.look(100, b"LINK 1\n")
+        self.assertEqual(self.look(4500), [])
+        self.assertEqual(self.look(1000), [pm.LED_NO_BOX])
+
+    def test_link_does_not_hold_off_the_watchdog(self):
+        self.ask("PLAY 7 0")
+        for unused in range(25):
+            self.proto.feed(b"LINK 1\n")
+            self.run_ms(100)
+        self.assertTrue(self.proto.watchdog())
+        self.assertEqual(self.player.state, pm.STATE_STOPPED)
+
+    def test_junk_is_not_a_link(self):
+        for junk in (b"LINK\n", b"LINK 2\n", b"LINK 1 1\n", b"\xffLINK 1\n"):
+            self.assertEqual(self.proto.feed(junk), ["ERR ?"], junk)
+        self.assertIsNone(self.proto.linked)
+
+    def test_a_broken_led_does_not_stop_anything(self):
+        def broken(color):
+            raise OSError("rmt")
+        led = pm.StatusLed(self.proto, broken)
+        with contextlib.redirect_stdout(io.StringIO()):
+            led.service()
+        led.service()
+        pm.StatusLed(self.proto, None).service()
+
+
 class BoardTests(unittest.TestCase):
     """The parts of Board that run without hardware, and the pin configs."""
 
@@ -439,6 +497,7 @@ class BoardTests(unittest.TestCase):
             self.assertNotIn(pin, reserved, n)
             self.assertTrue(0 <= pin <= 48, n)
         self.assertIn(cfg.UART_ID, (1, 2))     # UART0 is the REPL
+        self.assertEqual(set(cfg.LED_PINS), {38, 48})
 
 
 if __name__ == "__main__":

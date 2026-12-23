@@ -5,7 +5,7 @@
 #
 # Pins left alone: 0, 3, 45, 46 (strapping), 19/20 (USB), 43/44 (UART0, the
 # USB-serial chip and the REPL), 26-32 (flash), 33-37 (octal PSRAM), 38/48
-# (the RGB LED, depending on the board revision).
+# (the RGB LED, see LED_PINS).
 
 BOARD = "esp32s3"
 
@@ -24,6 +24,11 @@ SD_SCK_PIN = 12
 SD_MOSI_PIN = 11
 SD_MISO_PIN = 13
 SD_CS_PIN = 10
+
+# The board's WS2812, showing the link to the main controller. It is on 48
+# or 38 depending on the board revision; nothing else is on either, so both
+# are driven. () for no LED.
+LED_PINS = (48, 38)
 
 # UART to the audio box's nRF.
 UART_ID = 1
