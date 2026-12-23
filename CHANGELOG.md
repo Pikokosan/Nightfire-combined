@@ -28,7 +28,7 @@ run).
 
 ## 2026-12-23
 
-### Firmware packages (`.nfw`)
+### Firmware packages (`.nfw`) — `fd99dee`
 - **Added:** `scripts/build/build_firmware_package.py` builds the radio,
   field and audio box firmware from the sources into one file, which the app
   opens on its Firmware page. Board configs are never packed. The ESP32
@@ -37,7 +37,7 @@ run).
   boards (0.4.8 and 0.3.9), apart from the source name compiled into the
   field file. 3 tests in `test_firmware_package.py`.
 
-### Bridge usb-master-0.4.8, Field 0.3.9, Dummy 0.2.8 — position hold
+### Bridge usb-master-0.4.8, Field 0.3.9, Dummy 0.2.8 — position hold — `8da04e0`
 - **Added:** SCRIPT_HOLD (`0x7E`): a module drops the cues it is given from
   the script it holds, except ones already passed in this run, and answers
   with every cue it has dropped. The app uses it to hold one position during
@@ -58,7 +58,7 @@ run).
   the session was not confirmed (cause not found; the ARM key was turned on
   at about the same time); the second was.
 
-### Audio box 0.2.6, Audio player 0.3.2 — controller link on the S3's LED
+### Audio box 0.2.6, Audio player 0.3.2 — controller link on the S3's LED — `1bd1b18`
 - **Added:** the ESP32-S3 board's WS2812 shows the link to the main
   controller: steady green while the box hears it, blinking red once it
   has been silent for 8 s, steady blue when the player has had no word
