@@ -16,25 +16,17 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
-from build_field_mpy_bundle import build_bundle
+from build_field_mpy_bundle import build_audio_bundle, build_bundle
 from build_usb_master_bundle import build as build_radio
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = 1
-
-# The same files as scripts/install/upload_audio_box.ps1.
-AUDIO_FILES = {
-    'audio_main': 'audio_box/main',
-    'player_link': 'audio_box/main',
-    'nfcp': 'main',
-    'module_ota': 'main',
-    'nrf_module_common': 'main',
-    'mesh': 'main',
-    'module_link': 'main',
-}
+# 2: the audio box's firmware is one file. Apps before 0.7.0 know only 1,
+# and say they need an update.
+FORMAT = 2
 
 # Where each board's version is written.
 VERSIONS = {
@@ -80,11 +72,12 @@ def build_boards(folder, root=ROOT):
     field_source.write_text(build_bundle(str(root / 'main')), encoding='utf-8', newline='\n')
     field = folder / 'field_main.mpy'
     compile_mpy(field_source, field, '-O3')
-    audio = []
-    for name, where in AUDIO_FILES.items():
-        audio.append(folder / (name + '.mpy'))
-        compile_mpy(root / where / (name + '.py'), audio[-1])
-    return {'radio': [bundle, entry], 'field': [field], 'audio': audio}
+    audio_source = folder / 'audio_main.py'
+    audio_source.write_text(build_audio_bundle(str(root / 'main'), str(root / 'audio_box/main')),
+                            encoding='utf-8', newline='\n')
+    audio = folder / 'audio_main.mpy'
+    compile_mpy(audio_source, audio, '-O3')
+    return {'radio': [bundle, entry], 'field': [field], 'audio': [audio]}
 
 
 def write_package(output, name, boards, versions):
@@ -106,6 +99,26 @@ def write_package(output, name, boards, versions):
     return manifest
 
 
+# These run the very files that get packed.
+TESTS = ('test_field_firmware.py', 'test_audio_box.py', 'test_player_link.py',
+         'test_usb_master_control.py')
+
+
+def check_sources(tests=TESTS, root=ROOT):
+    """Run the firmware tests: a package must never hold code that fails them."""
+    running = [(name, subprocess.Popen(
+        [sys.executable, str(root / 'scripts/tests' / name)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for name in tests]
+    failed = []
+    for name, test in running:
+        output = test.communicate()[0]
+        if test.returncode:
+            print(output)
+            failed.append(name)
+    if failed:
+        raise SystemExit('No package built: %s failed.' % ', '.join(failed))
+
+
 def main():
     today = datetime.date.today().isoformat()
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
@@ -114,6 +127,7 @@ def main():
     parser.add_argument('--output', type=Path,
                         default=ROOT / 'dist/firmware' / ('nightfire-%s.nfw' % today))
     args = parser.parse_args()
+    check_sources()
     versions = {board: version(board) for board in VERSIONS}
     with tempfile.TemporaryDirectory() as folder:
         write_package(args.output, args.name, build_boards(Path(folder)), versions)

@@ -1,6 +1,7 @@
-"""Build the single-file field-module image (field_main.mpy's source).
+"""Build the single-file field-module image (field_main.mpy's source), or
+with --audio-dir the audio box's (audio_main.mpy's).
 
-Concatenates the field firmware and the shared module code into one file,
+Concatenates the board's firmware and the shared module code into one file,
 with the imports between them removed, so the board loads one .mpy. Every
 file lands in one namespace: the build stops if two files define the same
 top-level function or class.
@@ -36,7 +37,20 @@ BUNDLE_FILES = (
     "field_resistance.py",
     "field_main.py",
 )
-LOCAL_MODULES = set(name[:-3] for name in BUNDLE_FILES)
+# The audio box's own files (audio_box/main/) and the shared ones (main/).
+AUDIO_OWN_FILES = ("player_link.py", "audio_main.py")
+AUDIO_BUNDLE_FILES = (
+    "nfcp.py",
+    "module_ota.py",
+    "nrf_module_common.py",
+    "mesh.py",
+    "module_link.py",
+) + AUDIO_OWN_FILES
+LOCAL_MODULES = set(name[:-3] for name in BUNDLE_FILES + AUDIO_OWN_FILES)
+
+# The app looks for this in the compiled file before it sends one to an audio
+# box: an audio_main.mpy without it needs the other files next to it.
+AUDIO_MARKER = "nightfire-audio-bundle"
 
 # Same name on purpose: field_main.get_default_unique_id() wraps the shared
 # one, which the bundle reaches as nrf_module_common.get_default_unique_id
@@ -85,6 +99,9 @@ NFCP_BUILDERS_NOT_BUNDLED = {
     "build_continuity_response",
 }
 
+# The audio box broadcasts SHOW_TIME, so it needs this one.
+AUDIO_NFCP_BUILDERS = {"build_broadcast"}
+
 # module_ota and nrf_module_common are used as `module.name(...)`, so the
 # bundle gives each an object holding its functions.
 MODULE_SHIMS = {
@@ -93,6 +110,7 @@ MODULE_SHIMS = {
     "nrf_module_common.py": ("nrf_module_common", (
         "valid_radio_channel", "get_default_unique_id", "send_with_cca",
         "LfrcCalibrator")),
+    "player_link.py": ("player_link", ("UartPlayer",)),
 }
 
 # The LCD driver is optional on other boards; the bundle always has it.
@@ -171,12 +189,12 @@ def check_clashes(parts):
         raise RuntimeError("Top-level names clash in the bundle:\n  " + "\n  ".join(clashes))
 
 
-def prepare(main_dir, name):
+def prepare(main_dir, name, builders=()):
     text = read_text(os.path.join(main_dir, name))
     for value in OPTIONAL_IMPORTS.get(name, ()):
         text = remove_exact(text, value, name)
     if name == "nfcp.py":
-        text = strip_class_methods(text, NFCP_BUILDERS_NOT_BUNDLED)
+        text = strip_class_methods(text, NFCP_BUILDERS_NOT_BUNDLED.difference(builders))
     text = strip_local_imports(text, name)
     if name in MODULE_SHIMS:
         shim, functions = MODULE_SHIMS[name]
@@ -195,13 +213,30 @@ def build_bundle(main_dir):
     return "\n\n".join(texts)
 
 
+def build_audio_bundle(main_dir, audio_dir):
+    """The audio box's firmware as one file, so an update over the air swaps
+    all of it at once: never half old, half new."""
+    parts = [(name, prepare(audio_dir if name in AUDIO_OWN_FILES else main_dir, name,
+                            AUDIO_NFCP_BUILDERS))
+             for name in AUDIO_BUNDLE_FILES]
+    check_clashes(parts)
+    texts = ["# Generated compact audio box image. Do not edit.\n"]
+    texts += [text for _name, text in parts]
+    texts.append('BUNDLE_NAME = "%s"\n' % AUDIO_MARKER)
+    return "\n\n".join(texts)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--main-dir", required=True)
+    parser.add_argument("--audio-dir", help="audio_box/main: build the audio box's image")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
-    bundle = build_bundle(os.path.abspath(args.main_dir))
+    if args.audio_dir:
+        bundle = build_audio_bundle(os.path.abspath(args.main_dir), os.path.abspath(args.audio_dir))
+    else:
+        bundle = build_bundle(os.path.abspath(args.main_dir))
     with io.open(args.output, "w", encoding="utf-8", newline="\n") as output:
         output.write(bundle)
     print("Built %s (%d bytes)" % (args.output, len(bundle.encode("utf-8"))))

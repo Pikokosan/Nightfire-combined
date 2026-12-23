@@ -19,12 +19,52 @@ run).
 | Bridge | usb-master-0.4.8 | Position hold; on the bench radio since 2026-12-23 (0.4.8). Chase START and audio box commands (audio box sync). On the COM12 bridge since 2026-11-24 (installed over USB, permanent; backup in `dist/bridge_backup_20261124_131832`). |
 | Field | field-module 0.3.9 | Position hold; on D96E30DD (COM16) since 2026-12-23 (0.3.9). `field_main.py` split into modules, no change in behaviour (0.3.8). On COM16 since 2026-12-17 (backup of 0.3.7 in `dist/field_backup_COM16_20261217`). Time code anchored at radio arrival (0.3.7). On COM16 since 2026-12-02 (backup of 0.3.6 in `dist/field_backup_COM16_20261202`). Dead `loop_once()` removed (0.3.6). Chase mode, SHOW_TIME log, RC calibration since 0.3.5, on COM16 since 2026-11-24 (backup of 0.3.2 in `dist/field_backup_COM16_20261124`). COM16 has no working 32 kHz crystal; calibrated it runs +389 ppm. |
 | Dummy | nrf-dummy 0.2.8 | Position hold (0.2.8). Time code anchored at radio arrival (0.2.7). Dead `loop_once()` removed (0.2.6). Chase mode, SHOW_TIME log, RC calibration. Not on hardware (the only dummy, COM18, is now the audio box). |
-| Audio box | audio-box 0.2.6 | Tells the player whether it hears the main controller (0.2.6). Fake clock or the ESP32 player (`PLAYER = "uart"`); follows the player's clock (0.2.1); survives junk on the UART (0.2.2); stops the player when it starts (0.2.3); waits for the player's start delay (0.2.4); a gentler, better-timed follow (0.2.5). COM18 runs 0.2.6 since 2026-12-22 with `PLAYER = "uart"`, wired to the S3 on COM3 (2026-12-01). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
-| Audio player | audio-player 0.3.2 | Shows the controller link on the S3 board's WS2812 (0.3.2). Stops itself if the gap between I2S writes reaches 80% of the DMA buffer (0.3.1). Any `.wav` name (0.3.0). ESP32 or ESP32-S3 + PCM5102A; tracks from `/tracks` on the flash when there is no SD card (0.2.2); stops on its own after 2 s with no word from the box (0.2.3); says its start delay in `OK PLAY` (0.2.4). On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0); PCM5102A DAC wired and checked by ear 2026-12-16, microSD card working 2026-12-17; soak test passed 2026-11-28; driven by the box over the UART, bench check from the bridge 19 of 19, 2026-12-01. COM3 runs 0.3.0 since 2026-12-16, 0.3.1 since 2026-12-17, 0.3.2 since 2026-12-22 (older ones kept on it as `player_main_030.py` and `player_main_031.py`). |
+| Audio box | audio-box 0.2.7 | One file, updated over the air; on COM18 since 2026-12-23 (0.2.7). Tells the player whether it hears the main controller (0.2.6). Fake clock or the ESP32 player (`PLAYER = "uart"`); follows the player's clock (0.2.1); survives junk on the UART (0.2.2); stops the player when it starts (0.2.3); waits for the player's start delay (0.2.4); a gentler, better-timed follow (0.2.5). COM18 runs 0.2.6 since 2026-12-22 with `PLAYER = "uart"`, wired to the S3 on COM3 (2026-12-01). On the old LCD dummy (COM18), which no longer runs nrf-dummy; restore with `upload_nrf_dummy.ps1 -Port COM18 -ConfigPath main/configs/dummy_lcd.py`. |
+| Audio player | audio-player 0.3.3 | Mounts the SD card again after it is taken out and put back (0.3.3). Shows the controller link on the S3 board's WS2812 (0.3.2). Stops itself if the gap between I2S writes reaches 80% of the DMA buffer (0.3.1). Any `.wav` name (0.3.0). ESP32 or ESP32-S3 + PCM5102A; tracks from `/tracks` on the flash when there is no SD card (0.2.2); stops on its own after 2 s with no word from the box (0.2.3); says its start delay in `OK PLAY` (0.2.4). On the ESP32-S3 on COM3 since 2026-11-27 (MicroPython 1.29.0); PCM5102A DAC wired and checked by ear 2026-12-16, microSD card working 2026-12-17; soak test passed 2026-11-28; driven by the box over the UART, bench check from the bridge 19 of 19, 2026-12-01. COM3 runs 0.3.0 since 2026-12-16, 0.3.1 since 2026-12-17, 0.3.2 since 2026-12-22, 0.3.3 since 2026-12-23 (older ones kept on it as `player_main_030.py`, `player_main_031.py` and `player_main_032.py`). |
 | App | 0.4.0 (build 4) | In its own repo, [nightfire-app](https://github.com/Pikokosan/nightfire-app), since 2026-11-25. App changes before then are below. |
 | nRF image | 2026-12-01 build | `rx_age_us()` (2026-12-01). Background receive, three named images: Nightfire Radio (bridge), Nightfire Field (field modules, dummies), Nightfire Audio (audio box). The 2026-12-01 build is on all three bench boards: COM16 (field) since 2026-12-02, COM12 (radio) and COM18 (audio) since 2026-12-17. The 2026-11-06 build is kept as a baseline. |
 
 ## Unreleased
+
+### Audio box 0.2.7 — updates over the air
+- **Changed:** the box's firmware is one file, `audio_main.mpy`, with the
+  player link and the shared radio code in it (`build_field_mpy_bundle.py
+  --audio-dir`). An update swaps one whole file, so the box is never left
+  half old, half new. A box on 0.2.6 takes it over the air too; its old
+  separate files stay on it unused until the next USB install.
+- **Added:** the box refuses to start an update or restart while it plays.
+- **Packages:** `.nfw` format 2, with one audio box file. App 0.6.0 refuses
+  it and asks for a newer app; app 0.7.0 reads both formats.
+- **Packages:** `build_firmware_package.py` first runs the tests of the
+  firmware it packs, and builds nothing if one fails.
+- **Tests:** every audio box test also runs on the single file; 2 new ones
+  for updating, 1 for the package check.
+- **On hardware (2026-12-23):** the box on COM18 went from 0.2.6 to 0.2.7
+  over the air from the tablet in about 90 s, kept its settings and was
+  discovered again. That first file was built before `build_broadcast` was
+  put in it, so the box stopped every play after about 0.1 s (`'NFCP' object
+  has no attribute 'build_broadcast'` on COM18). The app missed it: its
+  continuity checks kept it from reading the box, and its own clock ran on.
+  Fixed in both. With the corrected 0.2.7, installed the same way, the
+  box's log shows `007.wav` playing its whole 40 s. Not listened to.
+
+### Audio player 0.3.3 — the SD card can be taken out and put back
+- **Fixed:** a card taken out and put back stayed dead (`0x107` on every
+  read) until the player was restarted, and the app said the file was not on
+  the box. While nothing plays the player now reads one sector a second
+  (about 1 ms) and mounts the card again if that fails, reading the names
+  again, so a different card works too. A card put in after the start is
+  found the same way. One pulled out during a track still stops the music.
+- **Fixed:** LOAD or PLAY of a file that can't be read is answered (`nofile`)
+  instead of not at all.
+- **Tests:** 4 new in `test_audio_player.py`.
+- **On hardware (2026-12-23):** on the S3 on COM3, the card pulled out by hand
+  and put back: noticed, and mounted again about 4 s later with no restart.
+  Before that, the card's clock line cut
+  10 times: noticed and mounted again in about 106 ms each time, no memory
+  lost. With no card a try takes about 25 ms. In one earlier run, right after
+  an install, two mounts in a row failed; not seen again, and the player
+  keeps trying.
 
 ## 2026-12-23
 

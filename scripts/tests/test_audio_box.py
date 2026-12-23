@@ -9,8 +9,10 @@ Run: py -3 scripts/tests/test_audio_box.py
 import contextlib
 import importlib.util
 import io
+import os
 import re
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -85,13 +87,18 @@ config = types.ModuleType("nrf_node_config")
 config.FAKE_TRACKS = {TRACK: TRACK_MS, 8: 600000}
 
 
-def load_box():
+def load_box(bundle=None):
     saved = {name: sys.modules.get(name) for name in ("time", "utime", "machine")}
     for name, module in (("time", fake_time), ("utime", fake_time), ("machine", fake_machine),
                          ("nrf_radio", fake_radio), ("nrf_node_config", config)):
         sys.modules[name] = module
     sys.path[:0] = [str(ROOT / "audio_box" / "main"), str(ROOT / "main")]
     try:
+        if bundle is not None:
+            module = types.ModuleType("audio_bundle")
+            with contextlib.redirect_stdout(io.StringIO()):
+                exec(compile(bundle, "audio_bundle", "exec"), module.__dict__)
+            return module
         spec = importlib.util.spec_from_file_location("audio_main_under_test", str(SOURCE))
         module = importlib.util.module_from_spec(spec)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -440,8 +447,49 @@ class CommandTests(BoxTest):
         while data:
             fields.append(data[1:1 + data[0]].decode())
             data = data[1 + data[0]:]
-        self.assertEqual(fields[:2], ["audio-box", "0.2.6"])
+        self.assertEqual(fields[:2], ["audio-box", "0.2.7"])
         self.assertTrue(fields[3].startswith("fake-clock stopped"), fields[3])
+
+
+class UpdateTests(BoxTest):
+    """Updating the box over the air, as the app does it."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+        Path("audio_main.mpy").write_bytes(b"old")
+
+    def begin(self, new):
+        return self.ack_code(
+            MASTER.build_ota_update_begin(BOX_UID, 7, "audio_main.mpy", len(new), sum(new)),
+            BOX.CMD_OTA_UPDATE_BEGIN)
+
+    def test_a_new_file_replaces_the_old_one_only_when_whole(self):
+        new = bytes(range(256)) * 2
+        self.assertEqual(self.begin(new), BOX.ACK_OK)
+        for at in range(0, len(new), 80):
+            self.assertEqual(Path("audio_main.mpy").read_bytes(), b"old")
+            self.assertEqual(self.ack_code(
+                MASTER.build_ota_update_write(BOX_UID, 7, at, new[at:at + 80]),
+                BOX.CMD_OTA_UPDATE_WRITE), BOX.ACK_OK)
+        self.assertEqual(self.ack_code(MASTER.build_ota_update_end(BOX_UID, 7),
+                                       BOX.CMD_OTA_UPDATE_END), BOX.ACK_OK)
+        self.assertEqual(Path("audio_main.mpy").read_bytes(), new)
+        self.assertEqual(os.listdir("."), ["audio_main.mpy"])
+
+    def test_no_update_or_restart_while_the_music_plays(self):
+        reboot = MASTER.build_ota_update_reboot(BOX_UID)
+        self.play()
+        self.assertEqual(self.begin(b"new"), ("NACK", BOX.NACK_BUSY))
+        self.assertEqual(self.ack_code(reboot, BOX.CMD_OTA_UPDATE_REBOOT), ("NACK", BOX.NACK_BUSY))
+        self.assertEqual(self.status()[2], BOX.SHOW_PLAYING)
+        self.assertEqual(os.listdir("."), ["audio_main.mpy"])
+        self.stop()
+        self.assertEqual(self.begin(b"new"), BOX.ACK_OK)
+        self.ack_code(MASTER.build_ota_update_abort(BOX_UID, 7), BOX.CMD_OTA_UPDATE_ABORT)
 
 
 class ControllerLinkTests(BoxTest):
@@ -499,6 +547,31 @@ class SourceTests(unittest.TestCase):
         for pattern in (r"build_arm", r"build_\w*fire", r"build_script_(start|step)",
                         r"\bCMD_ARM\b", r"\bCMD_FIRE\b", r"\bCMD_SCRIPT_START\b", r"\bCMD_SCRIPT_STEP\b"):
             self.assertIsNone(re.search(pattern, code), pattern)
+
+
+# --- the same tests on the single file the board runs ----------------------
+sys.path.insert(0, str(ROOT / "scripts" / "build"))
+from build_field_mpy_bundle import build_audio_bundle  # noqa: E402
+
+BUNDLED = load_box(build_audio_bundle(str(ROOT / "main"), str(ROOT / "audio_box" / "main")))
+
+
+def on_bundle(case):
+    def use(cls):
+        global BOX
+        cls.source_box, BOX = BOX, BUNDLED
+
+    def restore(cls):
+        global BOX
+        BOX = cls.source_box
+
+    return type("Bundled" + case.__name__, (case,),
+                {"setUpClass": classmethod(use), "tearDownClass": classmethod(restore)})
+
+
+for _case in [c for c in BoxTest.__subclasses__()]:
+    globals()["Bundled" + _case.__name__] = on_bundle(_case)
+del _case
 
 
 if __name__ == "__main__":

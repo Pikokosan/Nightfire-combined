@@ -1,5 +1,5 @@
 # Installs the audio box firmware (audio_box/) on a nice!nano over USB:
-# audio_main.py from audio_box/main/ plus the shared radio code from main/.
+# audio_box/main/ and the shared radio code from main/, as one file.
 # The board needs the Nightfire MicroPython image (firmware/nrf52840/).
 param(
     [string]$Port = "COM7",
@@ -30,35 +30,20 @@ elseif (-not $NoMpy) {
 $BuildDir = Join-Path $Root "build\audio_box_upload"
 New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
 
-function Compile-Mpy {
-    param(
-        [string]$Source,
-        [string]$OutputName
-    )
-
-    $OutPath = Join-Path $BuildDir $OutputName
-    & $MpyCross -o $OutPath $Source
-    if ($LASTEXITCODE -ne 0) {
-        throw "mpy-cross failed for $Source"
-    }
-    return $OutPath
+# The box runs one file: audio_main with the player link and the shared radio
+# code in it, so an update over the air replaces it whole.
+$Bundle = Join-Path $BuildDir "audio_main.py"
+& $Python (Join-Path $Root "scripts\build\build_field_mpy_bundle.py") --main-dir (Join-Path $Root "main") --audio-dir (Join-Path $Root "audio_box\main") --output $Bundle
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to build the audio box firmware file."
 }
 
-# Board file name -> source, for every file the box runs.
-$Files = [ordered]@{
-    "audio_main" = ".\audio_box\main\audio_main.py"
-    "player_link" = ".\audio_box\main\player_link.py"
-    "nfcp" = ".\main\nfcp.py"
-    "module_ota" = ".\main\module_ota.py"
-    "nrf_module_common" = ".\main\nrf_module_common.py"
-    "mesh" = ".\main\mesh.py"
-    "module_link" = ".\main\module_link.py"
-}
-
-# Remove both forms of every file (and other firmware's leftovers), so an
-# old .py never shadows a new .mpy.
+# Remove both forms of every file (the separate ones used before 0.2.7 and
+# other firmware's leftovers), so an old .py never shadows a new .mpy.
+$OldFiles = @("audio_main", "player_link", "nfcp", "module_ota", "nrf_module_common", "mesh", "module_link",
+    "module_script", "module_lcd", "lcd1602_i2c", "nrf_dummy_main", "field_main")
 $UploadArgs = @($Uploader, "--port", $Port, "--baud", "$Baud", "--delete", "main.py")
-foreach ($name in @($Files.Keys) + @("module_script", "module_lcd", "lcd1602_i2c", "nrf_dummy_main", "field_main")) {
+foreach ($name in $OldFiles) {
     $UploadArgs += @("--delete", "$name.py", "--delete", "$name.mpy")
 }
 
@@ -69,15 +54,15 @@ if ($ConfigPath) {
 # main.py only imports audio_main and calls its main().
 $UploadArgs += @(".\audio_box\main\audio_boot.py:main.py")
 if ($NoMpy) {
-    foreach ($name in $Files.Keys) {
-        $UploadArgs += @("$($Files[$name]):$name.py")
-    }
+    $UploadArgs += @("$($Bundle):audio_main.py")
 }
 else {
-    foreach ($name in $Files.Keys) {
-        $Mpy = Compile-Mpy $Files[$name] "$name.mpy"
-        $UploadArgs += @("$($Mpy):$name.mpy")
+    $Mpy = Join-Path $BuildDir "audio_main.mpy"
+    & $MpyCross -O3 -o $Mpy $Bundle
+    if ($LASTEXITCODE -ne 0) {
+        throw "mpy-cross failed for $Bundle"
     }
+    $UploadArgs += @("$($Mpy):audio_main.mpy")
 }
 
 if ($ConfigPath) {

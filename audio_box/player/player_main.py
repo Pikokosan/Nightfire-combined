@@ -5,8 +5,8 @@
 # or 48 kHz. The radio and the UART carry a track number, not a name:
 # 001.wav to 999.wav are 1 to 999, and any other name has a number worked out
 # from it (track_id), which the app works out the same way. The names are
-# read once, at start: the box waits only 80 ms for a reply, and reading a
-# full card takes longer. LIST reads them again. The right channel carries the LTC the nRF decodes; the
+# read when the card is mounted: the box waits only 80 ms for a reply, and
+# reading a full card takes longer. LIST reads them again. The right channel carries the LTC the nRF decodes; the
 # left goes to the amplifier.
 #
 # UART protocol, one line each way, ASCII, "\n" ends a line:
@@ -50,12 +50,18 @@
 # buffer (a stalled SD card read, a long GC pause), the DAC may have played
 # silence the position doesn't know about, so the player stops (fail-stop):
 # the box's next STATUS sees it stopped and stops the show. It prints why.
+#
+# SD card taken out and put back: a card that lost power answers nothing until
+# it is mounted again. While nothing plays, the player reads one sector every
+# CARD_CHECK_MS (~1 ms); if that fails, or there was no card, it mounts the
+# card (~65 ms, ~25 ms with none in) and reads the names again. A card pulled
+# while it plays stops the music; it never starts again by itself.
 
 import binascii
 import time
 
 APP_NAME = "audio-player"
-APP_VERSION = "0.3.2"
+APP_VERSION = "0.3.3"
 
 STATE_STOPPED = 0
 STATE_PLAYING = 1
@@ -65,6 +71,7 @@ CHUNK_BYTES = 4096            # ~21 ms of 48 kHz stereo per I2S write
 I2S_BUFFER_BYTES = 16384      # DMA buffer: ~85 ms at 48 kHz
 LINK_TIMEOUT_MS = 2000        # playing with no command for this long: stop
 STALL_FRACTION = 0.8          # a gap between I2S writes this much of the buffer: stop
+CARD_CHECK_MS = 1000          # nothing playing: check the SD card this often
 LED_BOX_TIMEOUT_MS = 5000     # no LINK for this long: the box is silent (it sends one every 2 s)
 LED_BLINK_MS = 500
 LED_LINKED = (0, 24, 0)       # dim: at full brightness the LED is blinding
@@ -182,6 +189,9 @@ class AudioPlayer:
         except WavError:
             f.close()
             raise WavError("format")
+        except OSError:                 # the card went away under it
+            f.close()
+            raise WavError("nofile")
 
     def bytes_per_ms(self):
         return self.rate * 4 / 1000
@@ -447,6 +457,9 @@ class Board:
         self.cfg = cfg
         self.root = None            # where the tracks are: "/sd", the flash, or none
         self.sd_error = None
+        self.sd = None              # the mounted card
+        self.sector = bytearray(512)
+        self.checked_ms = None      # when check_card() last looked
         self.flash_root = "/tracks"
         self.names = {}             # track -> file name, kept by tracks()
 
@@ -455,11 +468,10 @@ class Board:
 
     def mount_sd(self):
         """Mount the SD card at /sd. False (and sd_error says why) if there
-        is no card or it can't be read: the player then plays tracks from
-        the flash (use_flash) if there are any, or runs with no tracks
-        (LOAD answers nofile) until it is reset with a card in."""
+        is no card or it can't be read; check_card() tries again."""
         import os
         from machine import Pin, SDCard
+        sd = None
         try:
             sd = SDCard(slot=self.get("SD_SLOT", 2), sck=Pin(self.get("SD_SCK_PIN", 18)),
                         mosi=Pin(self.get("SD_MOSI_PIN", 23)), miso=Pin(self.get("SD_MISO_PIN", 19)),
@@ -467,10 +479,50 @@ class Board:
             os.mount(sd, "/sd")
         except Exception as e:     # OSError with no card; ValueError for bad pins
             self.sd_error = repr(e)
-            self.use_flash()
+            if sd is not None:
+                sd.deinit()        # or the next try finds the SPI bus in use
             return False
+        self.sd = sd
         self.root = "/sd"
         return True
+
+    def card_answers(self):
+        """True if the mounted card can still be read."""
+        try:
+            error = self.sd.readblocks(0, self.sector)
+        except OSError:
+            return False
+        # 0 is good. A card that fails gives -5, or False if it could not
+        # even be started (seen on the S3, MicroPython 1.29.0).
+        return error == 0 and error is not False
+
+    def drop_sd(self):
+        """The card is gone: let go of it, so it can be mounted again. Not on
+        to the flash's tracks: one could have the same name, and the wrong
+        music is worse than none."""
+        import os
+        try:
+            os.umount("/sd")
+        except OSError:
+            pass
+        self.sd.deinit()
+        self.sd = None
+        self.root = None
+        self.tracks()
+
+    def check_card(self, now, diff):
+        """Every CARD_CHECK_MS: notice a card taken out, mount one put in.
+        Only while nothing plays (a mount takes most of the I2S buffer)."""
+        if self.checked_ms is not None and diff(now, self.checked_ms) < CARD_CHECK_MS:
+            return
+        self.checked_ms = now
+        if self.sd is not None:
+            if self.card_answers():
+                return
+            self.drop_sd()
+            print("player: the SD card stopped answering")
+        if self.mount_sd():
+            print("player: SD card mounted, tracks:", self.tracks())
 
     def use_flash(self):
         """With no SD card: tracks from flash_root (/tracks) if it exists,
@@ -624,6 +676,8 @@ def main():
     """Run on the ESP32 (main.py calls this)."""
     board = Board()
     mounted = board.mount_sd()
+    if not mounted:
+        board.use_flash()
     board.tracks()
     files = ", ".join("%d %s" % (t, board.names[t] or "(clash)") for t in sorted(board.names))
     if mounted:
@@ -650,6 +704,8 @@ def main():
                 print("player: nothing from the box for %d ms, stopped" % LINK_TIMEOUT_MS)
             led.service()
             if not player.service():
+                if player.state != STATE_PLAYING:
+                    board.check_card(player.clock(), player.diff)
                 time.sleep_ms(2)
         except Exception as e:
             # Fail-stop: the music stops, so the LTC stops and the modules stop.

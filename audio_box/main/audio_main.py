@@ -25,6 +25,7 @@ import time
 import module_ota
 import nrf_module_common
 import nrf_radio
+import player_link
 from machine import Pin, UART
 from module_link import ModuleLink, encode_text_field, ticks_rand
 from mesh import MESH_DEFAULT_MAX_HOPS, MESH_RADIO_ADDRESS, mesh_build, mesh_transit_us
@@ -37,7 +38,7 @@ except Exception:
 
 
 APP_FIRMWARE_NAME = "audio-box"
-APP_FIRMWARE_VERSION = "0.2.6"
+APP_FIRMWARE_VERSION = "0.2.7"
 
 DEFAULT_NETWORK_ID = 0x04D2
 DEFAULT_GROUP_ID = 0x0001
@@ -224,7 +225,6 @@ class FakePlayer:
 def make_player():
     if PLAYER != "uart":
         return FakePlayer(FAKE_TRACKS, FAKE_TRACK_MS)
-    import player_link
     try:
         uart = UART(PLAYER_UART_ID, baudrate=PLAYER_UART_BAUD, tx=Pin(PLAYER_UART_TX_PIN),
                     rx=Pin(PLAYER_UART_RX_PIN))
@@ -250,6 +250,9 @@ class AudioBox:
 
     def armed(self):
         return False               # the box has nothing to arm
+
+    def playing(self):
+        return self.player.state == SHOW_PLAYING
 
     def status_text(self):
         p = self.player
@@ -457,6 +460,10 @@ def handle(pkt):
     elif cmd in AUDIO_CMDS:
         if link.is_for_me(pkt):
             box.handle_audio(pkt)
+    elif cmd in (CMD_OTA_UPDATE_BEGIN, CMD_OTA_UPDATE_REBOOT) and box.playing():
+        # Writing flash or restarting would interrupt the show's sound.
+        if link.is_for_me(pkt):
+            link.nack(pkt, cmd, NACK_BUSY)
     elif cmd == CMD_DISARM:
         link.ack(pkt, CMD_DISARM)          # unique only; nothing to disarm
     elif cmd == CMD_OUTPUT_STATUS_REQ:

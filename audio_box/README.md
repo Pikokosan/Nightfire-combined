@@ -21,7 +21,7 @@ Where the work stands, the bench, and the parts to order before going on:
 - Step 4 (a real player): the player is an ESP32 (or ESP32-S3) with a
   PCM5102A DAC. The LTC reference encoder, decoder and test-track
   generator, the player firmware and the box's player driver (audio-box
-  0.2.6, `PLAYER = "uart"`) are done. The player (audio-player 0.3.2) runs
+  0.2.7, `PLAYER = "uart"`) are done. The player (audio-player 0.3.3) runs
   on an ESP32-S3 and plays through its I2S, driven by the box over the
   UART; the bench check passes from the bridge through to it (19 of 19).
   The DAC is wired and works, checked by ear (2026-12-16), and so does
@@ -56,6 +56,10 @@ The board needs the Nightfire MicroPython image (`firmware/nrf52840/`).
 Then, from the repository root (or the VS Code task "Audio box: upload"):
 
     powershell -ExecutionPolicy Bypass -File scripts\install\upload_audio_box.ps1 -Port COM7 -ConfigPath audio_box\configs\audio_box.py
+
+That installs one file, `audio_main.mpy`, with the player link and the shared
+radio code packed into it, plus `main.py` and the config. After that the box
+can be updated over the radio from the app's Firmware page.
 
 To pair it with the bridge like a module, set `PAIR_BUTTON_PIN` in the
 config to a pin with a button to ground and hold the button at power-up.
@@ -134,7 +138,9 @@ in its config; the plain ESP32 has none):
 At boot it prints its version, the board and the tracks it found. With
 no SD card it plays tracks from a `/tracks` folder on its flash if there
 is one (for bench tests; `soak_test.py`'s `make_track` can write one),
-otherwise it runs with no tracks. To check the hardware, stop it
+otherwise it runs with no tracks. A card put in or swapped later is
+found within about a second, with no restart, while nothing plays
+(player 0.3.3); one pulled out during a track stops the music. To check the hardware, stop it
 at the REPL (Ctrl-C) and run `import player_main; player_main.selftest()`:
 SD card, UART, and I2S at 48 and 44.1 kHz with a 1 kHz tone on both
 channels, timing the writes for a rough check of the sample rate.

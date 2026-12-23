@@ -13,9 +13,11 @@ import os
 import struct
 import sys
 import tempfile
+import types
 import unittest
 import wave
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "audio_box" / "player"), str(ROOT / "audio_box" / "main"),
@@ -459,6 +461,123 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(proto.feed(b"LOAD %d\nLIST\nLOAD %d\n" % (track, track)),
                          ["ERR LOAD %d nofile" % track, "TRACKS 7,%d" % track, "OK LOAD %d 100" % track])
         player.close()
+
+    def card_board(self):
+        """A Board whose card is self.card: a folder, or None with none in.
+        A card put (back) in is silent until it is mounted, as on the S3."""
+        test = self
+        test.card = None
+        test.mounted = None         # the folder now at /sd
+        test.bus = None             # the SDCard holding the SPI bus
+        test.mounts = 0
+        test.dead = -5              # what reading a dead card returns; also False
+
+        class SDCard:
+            def __init__(self, **pins):
+                if test.bus is not None:
+                    raise OSError(-259, "ESP_ERR_INVALID_STATE")
+                test.bus = self
+
+            def readblocks(self, block, buf):
+                return 0 if test.mounted and test.mounted == test.card else test.dead
+
+            def deinit(self):
+                test.bus = None
+
+        def mount(sd, path):
+            test.mounts += 1
+            if test.card is None:
+                raise OSError(16)
+            test.mounted = test.card
+
+        def umount(path):
+            test.mounted = None
+
+        machine = types.SimpleNamespace(SDCard=SDCard, Pin=lambda n: n)
+        for patch in (mock.patch.dict(sys.modules, machine=machine),
+                      mock.patch.object(os, "mount", mount, create=True),
+                      mock.patch.object(os, "umount", umount, create=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        board = pm.Board(cfg=object())
+        board.flash_root = os.path.join(tempfile.mkdtemp(prefix="noflash-"), "tracks")
+
+        def tracks():
+            board.names.clear()
+            if board.root == "/sd" and test.mounted:
+                board.names.update(pm.index_tracks(os.listdir, test.mounted))
+            return sorted(board.names)
+
+        def open_track(name):
+            if board.root != "/sd" or test.mounted != test.card:
+                raise OSError(5)
+            return open(os.path.join(test.mounted, name), "rb")
+
+        board.tracks = tracks
+        board.open_track = open_track
+        return board
+
+    def test_card_taken_out_and_put_back(self):
+        board = self.card_board()
+        card = tempfile.mkdtemp(prefix="card-")
+        write_track(os.path.join(card, "007.wav"), seconds=0.1)
+        self.card = card
+        self.assertTrue(board.mount_sd())
+        board.tracks()
+        player = pm.AudioPlayer(board.open_track, lambda rate: None, clock=lambda: 0,
+                                diff=lambda a, b: a - b, names=board.names)
+        proto = pm.LineProtocol(player, board.tracks)
+        diff = player.diff
+        self.assertEqual(proto.feed(b"LOAD 7\n"), ["OK LOAD 7 100"])
+        board.check_card(1000, diff)
+        self.assertEqual(self.mounts, 1)        # a good card is left alone
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            self.card = None
+            self.assertEqual(proto.feed(b"LOAD 7\n"), ["ERR LOAD 7 nofile"])
+            board.check_card(2000, diff)
+            self.assertIsNone(board.root)
+            self.assertEqual(board.names, {})
+            board.check_card(2500, diff)        # not every pass
+            self.assertEqual(self.mounts, 2)
+            board.check_card(3000, diff)
+            self.assertEqual(proto.feed(b"LOAD 7\n"), ["ERR LOAD 7 nofile"])
+            self.card = card
+            board.check_card(4000, diff)
+        self.assertEqual(proto.feed(b"LOAD 7\n"), ["OK LOAD 7 100"])
+        self.assertEqual(said.getvalue().count("stopped answering"), 1)
+        self.assertIn("mounted, tracks: [7]", said.getvalue())
+
+    def test_card_swapped_between_checks(self):
+        board = self.card_board()
+        first, second = tempfile.mkdtemp(prefix="card-"), tempfile.mkdtemp(prefix="card-")
+        write_track(os.path.join(first, "007.wav"), seconds=0.1)
+        write_track(os.path.join(second, "008.wav"), seconds=0.1)
+        self.card = first
+        board.mount_sd()
+        self.assertEqual(board.tracks(), [7])
+        self.card = second
+        self.dead = False
+        with contextlib.redirect_stdout(io.StringIO()):
+            board.check_card(1000, lambda a, b: a - b)
+        self.assertEqual(sorted(board.names), [8])
+
+    def test_card_put_in_after_the_start(self):
+        board = self.card_board()
+        self.assertFalse(board.mount_sd())
+        self.card = tempfile.mkdtemp(prefix="card-")
+        write_track(os.path.join(self.card, "007.wav"), seconds=0.1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            board.check_card(0, lambda a, b: a - b)
+        self.assertEqual(sorted(board.names), [7])
+
+    def test_a_read_that_fails_is_answered(self):
+        class Dying(io.BytesIO):
+            def read(self, n=-1):
+                raise OSError(5)
+        player = pm.AudioPlayer(lambda name: Dying(), lambda rate: None, clock=lambda: 0,
+                                diff=lambda a, b: a - b)
+        self.assertEqual(pm.LineProtocol(player).feed(b"LOAD 7\nPLAY 7 0\n"),
+                         ["ERR LOAD 7 nofile", "ERR PLAY 7 nofile"])
 
     def test_tone_is_whole_cycles(self):
         for rate in (48000, 44100):
